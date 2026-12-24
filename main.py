@@ -101,7 +101,8 @@ def turn(t: TurnRequest):
     state["total_output_tokens"] += meta["output_tokens"]
 
     # If the model detected student distress, discard Margaret's reply and lock the session
-    if result.distress:
+    if result.distress == "high":
+        
         state["locked"] = True
         return {
             "reply": DISTRESS_MESSAGE,
@@ -111,6 +112,14 @@ def turn(t: TurnRequest):
             "trust": state["trust"],
             "anxiety": state["anxiety"],
             "hidden_unlocked": state["trust"] >= 65,
+        }
+    if result.distress == "mild":
+        return {
+            "reply": "Stepping out of the role for a moment: are you okay to carry on? Take your time. If you're not, please stop and speak to your trainer.",
+            "checkin": True,
+            "locked": False,
+            "trust": state["trust"],
+            "anxiety": state["anxiety"],
         }
 
     # Apply fixed score updates in Python

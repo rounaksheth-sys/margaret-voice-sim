@@ -143,6 +143,12 @@ async function sendTurn(text) {
       setLocked(true);
       return;
     }
+    if (data.checkin) {
+      addMessage("system", data.reply);
+      speak(data.reply);
+      statusEl.textContent = "Ready";
+      return;
+    }
 
     const replyText = data.reply || "Sorry dear, could you say that again?";
     addMessage("margaret", replyText);

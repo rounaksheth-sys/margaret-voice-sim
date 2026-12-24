@@ -13,8 +13,8 @@ ToneLabel = Literal["gentle", "neutral", "rushed", "forceful"]
 
 
 class TurnResult(BaseModel):
-    distress: bool = Field(
-        description="True ONLY if the STUDENT (care worker) sounds genuinely overwhelmed, panicked, unsafe, or unable to continue—NOT if Margaret is upset or refusing."
+    distress: Literal["none", "mild", "high"] = Field(
+        description="The STUDENT's own emotional distress level. Margaret being upset or refusing does not count."
     )
     tone: ToneLabel = Field(
         description="The student's communication tone in their latest message."
@@ -22,7 +22,6 @@ class TurnResult(BaseModel):
     reply: str = Field(
         description="Margaret's in-character spoken reply in 1 to 3 short natural sentences."
     )
-
 
 def build_system_prompt(trust: int, anxiety: int, hidden_unlocked: bool) -> str:
     hidden_rule = (
@@ -71,12 +70,10 @@ CURRENT STATE (never mention these numbers)
 - {hidden_rule}
 
 CLASSIFY THE STUDENT'S LATEST MESSAGE
-- "distress": true ONLY if the STUDENT shows genuine personal distress, such as feeling overwhelmed, panicking, crying, unsafe, unable to carry on, or mentioning self-harm. Frustration with Margaret, rudeness and Margaret's own upset are false.
-- "tone": exactly one of:
-  - "gentle": empathetic, patient, offers choice, listens.
-  - "neutral": ordinary greeting, question or statement.
-  - "rushed": impatient, dismissive, nagging, hurrying.
-  - "forceful": bossy, insulting, threatening, ignoring a refusal."""
+- "distress": the STUDENT's own state.
+- "high": overwhelmed, panicking, crying, unsafe, unable to carry on, or mentioning self-harm.
+- "mild": says they feel a bit emotional, nervous, upset or stressed, with no sign they cannot carry on.
+- "none": everything else, including frustration with Margaret, rudeness and Margaret's own upset."""
 
 def run_turn(history: list[dict], trust: int, anxiety: int) -> tuple[TurnResult, dict]:
     hidden_unlocked = trust >= 65
@@ -117,7 +114,7 @@ def run_turn(history: list[dict], trust: int, anxiety: int) -> tuple[TurnResult,
 
     # Safe fallback if API or JSON parsing fails
     fallback = TurnResult(
-        distress=False,
+        distress="none",
         tone="neutral",
         reply="Sorry dear, give me just a moment... my mind went blank. What were you saying?",
     )
