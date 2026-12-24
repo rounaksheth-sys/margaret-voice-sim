@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Talk with Margaret</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main class="app">
+    <header>
+      <h1>Margaret</h1>
+      <p class="subtitle">Care communication practice simulation (fictional resident)</p>
+    </header>
+
+    <section id="chat" class="chat" aria-live="polite"></section>
+
+    <div id="status" class="status">Ready</div>
+
+    <div class="controls">
+      <button id="micBtn" type="button">🎤  Click to Speak</button>
+      <button id="resetBtn" type="button" class="secondary">Reset</button>
+    </div>
+
+    <form id="textForm" class="text-form">
+      <input id="textInput" type="text" placeholder="Or type what you want to say..." />
+      <button type="submit">Send</button>
+    </form>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

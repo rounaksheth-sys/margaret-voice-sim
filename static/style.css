@@ -1,0 +1,89 @@
+body {
+  font-family: system-ui, -apple-system, sans-serif;
+  background: #f4f6f8;
+  color: #1f2933;
+  margin: 0;
+  padding: 24px;
+}
+
+.app {
+  max-width: 680px;
+  margin: 0 auto;
+  background: #fff;
+  border-radius: 12px;
+  padding: 24px;
+  box-shadow: 0 4px 18px rgba(0, 0, 0, 0.06);
+}
+
+h1 { margin: 0 0 4px; }
+.subtitle { margin: 0 0 16px; color: #616e7c; font-size: 0.95rem; }
+
+.chat {
+  height: 360px;
+  overflow-y: auto;
+  border: 1px solid #d9e2ec;
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.msg {
+  max-width: 82%;
+  padding: 10px 14px;
+  border-radius: 10px;
+  line-height: 1.4;
+}
+
+.msg.student {
+  align-self: flex-end;
+  background: #2563eb;
+  color: #fff;
+}
+
+.msg.margaret {
+  align-self: flex-start;
+  background: #eef2f6;
+  color: #1f2933;
+}
+
+.status {
+  font-size: 0.85rem;
+  color: #616e7c;
+  margin-bottom: 10px;
+}
+
+.controls {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+button {
+  padding: 10px 16px;
+  border: none;
+  border-radius: 8px;
+  background: #2563eb;
+  color: #fff;
+  font-size: 0.95rem;
+  cursor: pointer;
+}
+
+button:disabled { opacity: 0.6; cursor: not-allowed; }
+button.secondary { background: #e4e7eb; color: #1f2933; }
+button.listening { background: #dc2626; }
+
+.text-form {
+  display: flex;
+  gap: 8px;
+}
+
+.text-form input {
+  flex: 1;
+  padding: 10px 12px;
+  border: 1px solid #cbd2d9;
+  border-radius: 8px;
+  font-size: 0.95rem;
+}
