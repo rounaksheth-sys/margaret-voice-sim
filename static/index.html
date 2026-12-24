@@ -9,22 +9,41 @@
 <body>
   <main class="app">
     <header>
-      <h1>Margaret</h1>
-      <p class="subtitle">Care communication practice simulation (fictional resident)</p>
+      <div>
+        <h1>Margaret</h1>
+        <p class="subtitle">Care communication practice simulation (fictional resident)</p>
+      </div>
+      <span id="toneBadge" class="tone-badge hidden">Tone: —</span>
     </header>
+
+    <div class="meters">
+      <div class="meter">
+        <div class="meter-label"><span>Trust</span><span id="trustVal">40</span></div>
+        <div class="bar"><div id="trustBar" class="fill trust" style="width: 40%"></div></div>
+      </div>
+      <div class="meter">
+        <div class="meter-label"><span>Anxiety</span><span id="anxietyVal">35</span></div>
+        <div class="bar"><div id="anxietyBar" class="fill anxiety" style="width: 35%"></div></div>
+      </div>
+    </div>
+
+    <div id="distressBanner" class="distress-banner hidden">
+      <strong>Session paused — trainer support recommended.</strong>
+      <p>The simulation stepped out of character because you may be feeling distressed. Click Reset when you are ready to start a new session.</p>
+    </div>
 
     <section id="chat" class="chat" aria-live="polite"></section>
 
     <div id="status" class="status">Ready</div>
 
     <div class="controls">
-      <button id="micBtn" type="button">🎤  Click to Speak</button>
+      <button id="micBtn" type="button">🎤 Click to Speak</button>
       <button id="resetBtn" type="button" class="secondary">Reset</button>
     </div>
 
     <form id="textForm" class="text-form">
       <input id="textInput" type="text" placeholder="Or type what you want to say..." />
-      <button type="submit">Send</button>
+      <button id="sendBtn" type="submit">Send</button>
     </form>
   </main>
 

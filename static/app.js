@@ -4,16 +4,47 @@ const micBtn = document.getElementById("micBtn");
 const resetBtn = document.getElementById("resetBtn");
 const textForm = document.getElementById("textForm");
 const textInput = document.getElementById("textInput");
+const sendBtn = document.getElementById("sendBtn");
+const trustVal = document.getElementById("trustVal");
+const anxietyVal = document.getElementById("anxietyVal");
+const trustBar = document.getElementById("trustBar");
+const anxietyBar = document.getElementById("anxietyBar");
+const toneBadge = document.getElementById("toneBadge");
+const distressBanner = document.getElementById("distressBanner");
 
 let voices = [];
+let lockedVoice = null;
 let listening = false;
 let isSending = false;
+let isLocked = false;
 let finalTranscript = "";
 let interimTranscript = "";
 let silenceTimer = null;
+let currentUtterance = null;
+
+function pickMargaretVoice() {
+  voices = window.speechSynthesis.getVoices();
+  if (!voices.length) return null;
+
+  // Lock onto one voice for the whole session
+  if (!lockedVoice) {
+    lockedVoice =
+      voices.find((v) => v.name.includes("Sonia")) ||
+      voices.find((v) => v.name === "Google UK English Female") ||
+      voices.find((v) => v.lang === "en-GB" && v.localService) ||
+      voices.find((v) => v.lang === "en-GB") ||
+      voices.find((v) => v.lang.startsWith("en"));
+
+    if (lockedVoice) {
+      console.log("Locked voice:", lockedVoice.name, "| local:", lockedVoice.localService);
+    }
+  }
+  return lockedVoice;
+}
 
 function loadVoices() {
-  voices = window.speechSynthesis.getVoices();
+  lockedVoice = null;
+  pickMargaretVoice();
 }
 loadVoices();
 if ("speechSynthesis" in window) {
@@ -28,27 +59,65 @@ function addMessage(sender, text) {
   chat.scrollTop = chat.scrollHeight;
 }
 
-function speak(text) {
-  if (!("speechSynthesis" in window)) return;
-  window.speechSynthesis.cancel();
-  const utterance = new SpeechSynthesisUtterance(text);
-  utterance.lang = "en-GB";
-  utterance.rate = 0.9;
-  const preferred =
-    voices.find((v) => v.name.includes("Sonia")) ||
-    voices.find((v) => v.name === "Google UK English Female") ||
-    voices.find((v) => v.lang === "en-GB") ||
-    voices.find((v) => v.lang.startsWith("en"));
-  if (preferred) {
-    utterance.voice = preferred;
-    console.log("Voice:", preferred.name);
+function updateMeters(trust, anxiety, tone) {
+  if (typeof trust === "number") {
+    trustVal.textContent = trust;
+    trustBar.style.width = `${trust}%`;
   }
-  window.speechSynthesis.speak(utterance);
+  if (typeof anxiety === "number") {
+    anxietyVal.textContent = anxiety;
+    anxietyBar.style.width = `${anxiety}%`;
+  }
+  if (tone) {
+    toneBadge.textContent = `Tone: ${tone}`;
+    toneBadge.className = `tone-badge ${tone}`;
+  }
+}
+
+function setLocked(locked) {
+  isLocked = locked;
+  micBtn.disabled = locked;
+  textInput.disabled = locked;
+  sendBtn.disabled = locked;
+  distressBanner.classList.toggle("hidden", !locked);
+  if (locked) {
+    statusEl.textContent = "Session paused. Click Reset to start again.";
+  }
+}
+
+function speak(text) {
+  if (!("speechSynthesis" in window) || !text) return;
+
+  window.speechSynthesis.cancel();
+  window.speechSynthesis.resume();
+
+  // Small delay prevents Chrome from dropping playback right after cancel()
+  setTimeout(() => {
+  currentUtterance = new SpeechSynthesisUtterance(text);
+  const voice = pickMargaretVoice();
+
+  currentUtterance.lang = voice ? voice.lang : "en-GB";
+  if (voice) currentUtterance.voice = voice;
+  currentUtterance.rate = 0.92;
+  currentUtterance.pitch = 1.0;
+
+  currentUtterance.onend = () => {
+    currentUtterance = null;
+  };
+
+  currentUtterance.onerror = (e) => {
+    console.error("Speech playback error:", e.error);
+    statusEl.textContent = `Audio playback error: ${e.error}`;
+    currentUtterance = null;
+  };
+
+  window.speechSynthesis.speak(currentUtterance);
+}, 100);
 }
 
 async function sendTurn(text) {
   const cleaned = text.trim();
-  if (!cleaned || isSending) return;
+  if (!cleaned || isSending || isLocked) return;
 
   isSending = true;
   addMessage("student", cleaned);
@@ -66,16 +135,27 @@ async function sendTurn(text) {
       return;
     }
     const data = await res.json();
+    updateMeters(data.trust, data.anxiety, data.locked ? null : data.tone);
+
+    if (data.locked) {
+      addMessage("system", data.reply);
+      speak(data.reply);
+      setLocked(true);
+      return;
+    }
+
     const replyText = data.reply || "Sorry dear, could you say that again?";
     addMessage("margaret", replyText);
     speak(replyText);
-    statusEl.textContent = "Ready";
+    statusEl.textContent = data.hidden_unlocked
+      ? "Ready (Margaret trusts you enough to open up)"
+      : "Ready";
   } catch (err) {
     console.error(err);
     statusEl.textContent = "Connection error — check that the server is running.";
   } finally {
     isSending = false;
-    micBtn.disabled = false;
+    if (!isLocked) micBtn.disabled = false;
   }
 }
 
@@ -109,17 +189,13 @@ if (SpeechRecognition) {
         interimTranscript += piece;
       }
     }
-
     const preview = (finalTranscript + interimTranscript).trim();
-    if (preview) {
-      statusEl.textContent = `Hearing: "${preview}"`;
-    }
+    if (preview) statusEl.textContent = `Hearing: "${preview}"`;
 
-    // Reset the silence timer every time new speech comes in
     clearTimeout(silenceTimer);
     silenceTimer = setTimeout(() => {
       if (listening) recognition.stop();
-    }, 2200); // 2 seconds of silence
+    }, 2200);
   };
 
   recognition.onerror = (event) => {
@@ -137,9 +213,9 @@ if (SpeechRecognition) {
     finalTranscript = "";
     interimTranscript = "";
 
-    if (fullText) {
+    if (fullText && !isLocked) {
       sendTurn(fullText);
-    } else if (!isSending && !statusEl.textContent.startsWith("Mic error")) {
+    } else if (!isSending && !isLocked && !statusEl.textContent.startsWith("Mic error")) {
       statusEl.textContent = "Didn't catch anything. Try speaking again or type below.";
     }
   };
@@ -149,7 +225,7 @@ if (SpeechRecognition) {
 }
 
 micBtn.addEventListener("click", () => {
-  if (!recognition || isSending) return;
+  if (!recognition || isSending || isLocked) return;
   window.speechSynthesis.cancel();
   if (listening) {
     recognition.stop();
@@ -160,7 +236,7 @@ micBtn.addEventListener("click", () => {
 
 textForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  if (isSending) return;
+  if (isSending || isLocked) return;
   sendTurn(textInput.value);
   textInput.value = "";
 });
@@ -175,5 +251,8 @@ resetBtn.addEventListener("click", async () => {
   }
   await fetch("/api/reset", { method: "POST" });
   chat.innerHTML = "";
+  toneBadge.className = "tone-badge hidden";
+  updateMeters(40, 35, null);
+  setLocked(false);
   statusEl.textContent = "Conversation reset.";
 });
