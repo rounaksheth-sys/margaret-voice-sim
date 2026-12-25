@@ -62,7 +62,7 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 | Endpoint | Body | Returns |
 | --- | --- | --- |
 | `POST /api/turn` | `{ "text": "..." }` (1–1000 chars) | Margaret's reply, `tone`, `trust`, `anxiety`, `locked`, `disclosed`, `can_end`, `last_tone`, optional `checkin` |
-| `POST /api/feedback` | - | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and estimated cost. Ends the session. |
+| `POST /api/feedback` | - | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and rough estimated cost (role-play and feedback tokens only; excludes voice transcription). Ends the session. |
 | `POST /api/reset` | - | Clears the current browser session, including the tone badge (`last_tone`) |
 | `GET /api/session` | - | Restores this browser's state after a page refresh: messages, meters, `last_tone`, locked/ended flags, last feedback |
 | `POST /api/transcribe` | `{ "audio_base64": "...", "mime_type": "audio/webm" }` (≤ 8 MB clip) | `{ "text": "..." }` verbatim transcript via Gemini (strict prompt, temperature 0); 400 on bad format/data, 503 if the service fails |
