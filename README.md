@@ -50,11 +50,11 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 
 | Requirement | Where it lives |
 | --- | --- |
-| Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip → `POST /api/transcribe` (Gemini audio) → transcript in the text box for editing or **Redo** before Send; replies --> `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) → complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
+| Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip --> `POST /api/transcribe` (Gemini audio) --> transcript in the text box for editing or **Redo** before Send; replies --> `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) --> complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
 | Stay in character, remember earlier turns | `build_system_prompt` + history window in `llm.py`; prompt rules for memory, names, and never inventing promises |
 | Rushed/forceful vs patient/respectful | LLM classifies tone (`gentle`, `neutral`, `rushed`, `forceful`); fixed trust/anxiety deltas in `main.py`; prompt makes Margaret's behaviour match |
 | Step out of character on student distress | `"high"` distress discards Margaret's reply and locks the session with a trainer referral; `"mild"` gives a check-in; keyword backup runs before the model call, and a voice-captured distress phrase is auto-sent so it can never sit unsent in the text box |
-| End with feedback on communication, consent and dignity | `POST /api/feedback` → coach prompt returns `SessionFeedback`; shown in-page; deterministic fallback if the API is down |
+| End with feedback on communication, consent and dignity | `POST /api/feedback` --> coach prompt returns `SessionFeedback`; shown in-page; deterministic fallback if the API is down |
 | No real student/resident data | All fictional; no accounts; in-memory per-browser sessions that expire after 2 hours. A short audio clip is sent to Gemini for transcription and reply text is sent to the edge-tts service for speech; nothing is written to disk. If replies fall back to browser speech, that speech stays on the device. |
 
 ## API
