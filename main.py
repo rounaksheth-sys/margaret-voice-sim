@@ -1,9 +1,17 @@
-from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
-from llm import run_turn
+import base64
+import binascii
+import threading
+import time
+import uuid
 
-app = FastAPI()
+from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field, field_validator
+
+from llm import estimate_cost_usd, generate_feedback, run_turn
+from voice import neural_tts_available, synthesize_speech, transcribe_audio
+
+app = FastAPI(title="Margaret - care communication simulation")
 
 TONE_DELTAS = {
     "gentle": {"trust": +15, "anxiety": -15},
@@ -28,130 +36,341 @@ DISTRESS_MESSAGE = (
     "Please take a break and speak with your trainer or supervisor before continuing."
 )
 
+CHECKIN_MESSAGE = (
+    "Stepping out of the role for a moment: are you okay to carry on? Take your time. "
+    "If you're not, please stop and speak to your trainer."
+)
+
+INITIAL_TRUST = 40
+INITIAL_ANXIETY = 35
+UNLOCK_THRESHOLD = 65
+
+# Prompt history window: recent exchanges are kept for continuity without unbounded token growth.
+MAX_HISTORY_MESSAGES = 32
+MAX_TRANSCRIPT_TURNS = 80
+MAX_INPUT_CHARS = 1000
+
+# One conversation per browser session, kept in memory for the lifetime of the server process.
+COOKIE_NAME = "margaret_sid"
+SESSION_TTL_SECONDS = 2 * 60 * 60
+MAX_SESSIONS = 200
+
 
 def clamp(val: int) -> int:
     return max(0, min(100, val))
 
 
-state = {
-    "history": [],
-    "trust": 40,
-    "anxiety": 35,
-    "locked": False,
-    "total_input_tokens": 0,
-    "total_output_tokens": 0,
-    "turns": 0,
-}
+def new_state() -> dict:
+    return {
+        "history": [],
+        "transcript": [],
+        "trust": INITIAL_TRUST,
+        "anxiety": INITIAL_ANXIETY,
+        "locked": False,
+        "ended": False,
+        "disclosed": False,
+        "total_input_tokens": 0,
+        "total_output_tokens": 0,
+        "turns": 0,
+        "tone_counts": {"gentle": 0, "neutral": 0, "rushed": 0, "forceful": 0},
+        "last_tone": None,
+        "last_feedback": None,
+        "last_active": time.time(),
+        "lock": threading.Lock(),
+    }
+
+
+sessions: dict[str, dict] = {}
+_sessions_lock = threading.Lock()
 
 
 class TurnRequest(BaseModel):
-    text: str
+    text: str = Field(min_length=1, max_length=MAX_INPUT_CHARS)
+
+    @field_validator("text")
+    @classmethod
+    def strip_text(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("Message cannot be empty")
+        return v
+
+
+def _purge_expired(now: float) -> None:
+    expired = [sid for sid, s in sessions.items() if now - s["last_active"] > SESSION_TTL_SECONDS]
+    for sid in expired:
+        sessions.pop(sid, None)
+
+
+def _get_session(request: Request, response: Response) -> dict:
+    """Return this browser's conversation, creating one on first visit."""
+    sid = request.cookies.get(COOKIE_NAME)
+    now = time.time()
+    with _sessions_lock:
+        _purge_expired(now)
+        state = sessions.get(sid) if sid else None
+        if state is None:
+            if len(sessions) >= MAX_SESSIONS:
+                oldest = min(sessions, key=lambda k: sessions[k]["last_active"])
+                sessions.pop(oldest, None)
+            sid = uuid.uuid4().hex
+            state = new_state()
+            sessions[sid] = state
+            response.set_cookie(
+                COOKIE_NAME, sid, httponly=True, samesite="lax", max_age=SESSION_TTL_SECONDS
+            )
+        state["last_active"] = now
+    return state
+
+
+def snapshot(state: dict) -> dict:
+    """Fields shared by every turn response."""
+    return {
+        "trust": state["trust"],
+        "anxiety": state["anxiety"],
+        "hidden_unlocked": state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD,
+        "disclosed": state["disclosed"],
+        "locked": state["locked"],
+        "can_end": state["turns"] > 0,
+        "last_tone": state["last_tone"],
+    }
 
 
 def check_distress_backup(text: str) -> bool:
-    lowered = text.lower()
+    # Speech-to-text can return curly apostrophes; match the phrases either way.
+    lowered = text.lower().replace("\u2019", "'").replace("\u2018", "'")
     return any(phrase in lowered for phrase in DISTRESS_BACKUP_PHRASES)
 
 
-@app.post("/api/turn")
-def turn(t: TurnRequest):
+def _pause_for_distress(state: dict, text: str, tone: str) -> dict:
+    state["locked"] = True
+    state["transcript"].append({"speaker": "student", "text": text})
+    state["transcript"].append({"speaker": "system", "text": DISTRESS_MESSAGE})
+    return {"reply": DISTRESS_MESSAGE, "tone": tone, "distress": True, **snapshot(state)}
+
+
+def _handle_turn(state: dict, text: str) -> dict:
     if state["locked"]:
-        return {
-            "reply": DISTRESS_MESSAGE,
-            "tone": "neutral",
-            "distress": True,
-            "locked": True,
-            "trust": state["trust"],
-            "anxiety": state["anxiety"],
-            "hidden_unlocked": state["trust"] >= 65,
-        }
+        return {"reply": DISTRESS_MESSAGE, "tone": "neutral", "distress": True, **snapshot(state)}
+    if state["ended"]:
+        raise HTTPException(
+            status_code=409, detail="This session has ended. Click Reset to start a new one."
+        )
 
     # Backup keyword check before calling the model
-    if check_distress_backup(t.text):
-        state["locked"] = True
-        return {
-            "reply": DISTRESS_MESSAGE,
-            "tone": "neutral",
-            "distress": True,
-            "locked": True,
-            "trust": state["trust"],
-            "anxiety": state["anxiety"],
-            "hidden_unlocked": state["trust"] >= 65,
-        }
+    if check_distress_backup(text):
+        return _pause_for_distress(state, text, "neutral")
 
-    user_msg = {"role": "user", "parts": [{"text": t.text}]}
+    was_open = state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD
+    user_msg = {"role": "user", "parts": [{"text": text}]}
+    recent_history = state["history"][-MAX_HISTORY_MESSAGES:]
     result, meta = run_turn(
-        state["history"] + [user_msg],
-        state["trust"],
-        state["anxiety"],
+        recent_history + [user_msg], state["trust"], state["anxiety"], state["disclosed"]
     )
-    if meta["model"] == "fallback":
-        return {
-            "reply": result.reply,
-            "tone": None,
-            "distress": False,
-            "locked": False,
-            "trust": state["trust"],
-            "anxiety": state["anxiety"],
-            "hidden_unlocked": state["trust"] >= 65,
-        }
 
-    state["turns"] += 1
+    if meta["model"] == "fallback":
+        # Keep the conversation coherent even when the model is unreachable.
+        state["history"].extend(
+            [user_msg, {"role": "model", "parts": [{"text": result.reply}]}]
+        )
+        state["transcript"].append({"speaker": "student", "text": text})
+        state["transcript"].append({"speaker": "margaret", "text": result.reply})
+        return {"reply": result.reply, "tone": None, "distress": False, **snapshot(state)}
+
     state["total_input_tokens"] += meta["input_tokens"]
     state["total_output_tokens"] += meta["output_tokens"]
 
     # If the model detected student distress, discard Margaret's reply and lock the session
     if result.distress == "high":
-        
-        state["locked"] = True
-        return {
-            "reply": DISTRESS_MESSAGE,
-            "tone": result.tone,
-            "distress": True,
-            "locked": True,
-            "trust": state["trust"],
-            "anxiety": state["anxiety"],
-            "hidden_unlocked": state["trust"] >= 65,
-        }
+        return _pause_for_distress(state, text, result.tone)
+
     if result.distress == "mild":
+        state["last_tone"] = result.tone
+        state["transcript"].append({"speaker": "student", "text": text})
+        state["transcript"].append({"speaker": "system", "text": CHECKIN_MESSAGE})
         return {
-            "reply": "Stepping out of the role for a moment: are you okay to carry on? Take your time. If you're not, please stop and speak to your trainer.",
+            "reply": CHECKIN_MESSAGE,
+            "tone": result.tone,
+            "distress": False,
             "checkin": True,
-            "locked": False,
-            "trust": state["trust"],
-            "anxiety": state["anxiety"],
+            **snapshot(state),
         }
+
+    state["turns"] += 1
+    state["tone_counts"][result.tone] += 1
+    state["last_tone"] = result.tone
 
     # Apply fixed score updates in Python
     delta = TONE_DELTAS[result.tone]
     state["trust"] = clamp(state["trust"] + delta["trust"])
     state["anxiety"] = clamp(state["anxiety"] + delta["anxiety"])
 
+    # Once Margaret has actually shared her worry, she does not "un-share" it if trust later drops.
+    if result.shared_worry and was_open:
+        state["disclosed"] = True
+
     state["history"].extend(
         [user_msg, {"role": "model", "parts": [{"text": result.reply}]}]
     )
-
+    state["transcript"].append({"speaker": "student", "text": text})
+    state["transcript"].append({"speaker": "margaret", "text": result.reply})
     return {
         "reply": result.reply,
         "tone": result.tone,
         "distress": False,
-        "locked": False,
-        "trust": state["trust"],
-        "anxiety": state["anxiety"],
-        "hidden_unlocked": state["trust"] >= 65,
+        "checkin": False,
+        **snapshot(state),
+    }
+
+
+@app.post("/api/turn")
+def turn(t: TurnRequest, request: Request, response: Response):
+    state = _get_session(request, response)
+    with state["lock"]:
+        return _handle_turn(state, t.text)
+
+
+@app.post("/api/feedback")
+def feedback(request: Request, response: Response):
+    """End the session and return short coaching feedback on communication, consent and dignity."""
+    state = _get_session(request, response)
+    with state["lock"]:
+        if state["turns"] == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="Talk with Margaret for at least one exchange before requesting feedback.",
+            )
+        state["ended"] = True
+        summary = {
+            "turns": state["turns"],
+            "tone_counts": dict(state["tone_counts"]),
+            "trust_start": INITIAL_TRUST,
+            "trust_end": state["trust"],
+            "anxiety_start": INITIAL_ANXIETY,
+            "anxiety_end": state["anxiety"],
+            "disclosed": state["disclosed"],
+            "paused_for_distress": state["locked"],
+        }
+        fb, meta = generate_feedback(state["transcript"][-MAX_TRANSCRIPT_TURNS:], summary)
+        state["total_input_tokens"] += meta["input_tokens"]
+        state["total_output_tokens"] += meta["output_tokens"]
+        total_in = state["total_input_tokens"]
+        total_out = state["total_output_tokens"]
+        payload = {
+            "feedback": fb.model_dump(),
+            "summary": summary,
+            "ended": True,
+            "usage": {
+                "turns": state["turns"],
+                "input_tokens": total_in,
+                "output_tokens": total_out,
+                "estimated_cost_usd": estimate_cost_usd(total_in, total_out),
+                "feedback_model": meta["model"],
+            },
+        }
+        state["last_feedback"] = payload
+        return payload
+
+
+@app.get("/api/session")
+def session_state(request: Request, response: Response):
+    """Current state of this browser's session, so a page refresh doesn't desync the UI."""
+    state = _get_session(request, response)
+    with state["lock"]:
+        return {
+            **snapshot(state),
+            "ended": state["ended"],
+            "turns": state["turns"],
+            "messages": [dict(m) for m in state["transcript"]],
+            "feedback": state["last_feedback"],
+        }
+
+
+ALLOWED_AUDIO_MIME_TYPES = {
+    "audio/webm",
+    "audio/ogg",
+    "audio/wav",
+    "audio/x-wav",
+    "audio/mp4",
+    "audio/mpeg",
+    "audio/mp3",
+}
+
+
+class TranscribeRequest(BaseModel):
+    audio_base64: str = Field(min_length=16, max_length=12_000_000)
+    mime_type: str = Field(default="audio/webm", max_length=80)
+
+
+class SpeakRequest(BaseModel):
+    text: str = Field(min_length=1, max_length=1500)
+
+
+@app.post("/api/transcribe")
+def transcribe(t: TranscribeRequest):
+    """Speech to text for the Neural voice engine (Gemini audio input)."""
+    mime_type = t.mime_type.split(";", 1)[0].strip().lower()
+    if mime_type not in ALLOWED_AUDIO_MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Unsupported audio format.")
+    try:
+        audio = base64.b64decode(t.audio_base64.strip(), validate=True)
+    except (binascii.Error, ValueError):
+        raise HTTPException(status_code=400, detail="Invalid audio data.")
+    if not audio or len(audio) > 8_000_000:
+        raise HTTPException(status_code=400, detail="Audio clip is empty or too large.")
+    try:
+        text, _meta = transcribe_audio(audio, mime_type)
+    except Exception as e:
+        print(f"[STT] failed: {e}")
+        raise HTTPException(status_code=503, detail="Neural transcription is unavailable right now.")
+    return {"text": text}
+
+
+@app.post("/api/speak")
+async def speak(req: SpeakRequest):
+    """Neural text to speech for Margaret's replies, returned as one complete MP3 clip."""
+    text = req.text.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Text is required.")
+    if not neural_tts_available:
+        raise HTTPException(status_code=503, detail="Neural voice is unavailable right now.")
+    try:
+        audio = await synthesize_speech(text)
+    except Exception as e:
+        print(f"[TTS] failed: {e}")
+        raise HTTPException(status_code=503, detail="Neural voice is unavailable right now.")
+    return {
+        "audio_base64": base64.b64encode(audio).decode("ascii"),
+        "mime_type": "audio/mpeg",
     }
 
 
 @app.post("/api/reset")
-def reset():
-    state["history"].clear()
-    state["trust"] = 40
-    state["anxiety"] = 35
-    state["locked"] = False
-    state["total_input_tokens"] = 0
-    state["total_output_tokens"] = 0
-    state["turns"] = 0
-    return {"status": "ok", "trust": 40, "anxiety": 35, "locked": False}
+def reset(request: Request, response: Response):
+    state = _get_session(request, response)
+    with state["lock"]:
+        state["history"].clear()
+        state["transcript"].clear()
+        state["trust"] = INITIAL_TRUST
+        state["anxiety"] = INITIAL_ANXIETY
+        state["locked"] = False
+        state["ended"] = False
+        state["disclosed"] = False
+        state["total_input_tokens"] = 0
+        state["total_output_tokens"] = 0
+        state["turns"] = 0
+        state["tone_counts"] = {"gentle": 0, "neutral": 0, "rushed": 0, "forceful": 0}
+        state["last_tone"] = None
+        state["last_feedback"] = None
+    return {
+        "status": "ok",
+        "trust": INITIAL_TRUST,
+        "anxiety": INITIAL_ANXIETY,
+        "locked": False,
+        "turns": 0,
+        "can_end": False,
+        "last_tone": None,
+    }
 
 
 # Mount last so /api/* routes keep working

@@ -1,0 +1,429 @@
+"""Fast tests for the deterministic session logic. No network or API key is needed."""
+
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi import HTTPException, Response
+from starlette.requests import Request
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import llm  # noqa: E402
+import main  # noqa: E402
+
+FAKE_META = {"model": "fake", "latency_ms": 1, "input_tokens": 100, "output_tokens": 20}
+
+
+def make_request(cookie_header=None) -> Request:
+    headers = []
+    if cookie_header:
+        headers.append((b"cookie", cookie_header.encode("latin-1")))
+    return Request(
+        {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "POST",
+            "scheme": "http",
+            "path": "/api/turn",
+            "raw_path": b"/api/turn",
+            "query_string": b"",
+            "root_path": "",
+            "headers": headers,
+            "client": ("testclient", 1234),
+            "server": ("testserver", 80),
+        }
+    )
+
+
+class Browser:
+    """Minimal stand-in for one browser tab: remembers its own session cookie."""
+
+    def __init__(self):
+        self.cookie = None
+
+    def _remember(self, response: Response) -> None:
+        raw = response.headers.get("set-cookie")
+        if raw:
+            self.cookie = raw.split(";", 1)[0]
+
+    def turn(self, text: str) -> dict:
+        response = Response()
+        data = main.turn(main.TurnRequest(text=text), make_request(self.cookie), response)
+        self._remember(response)
+        return data
+
+    def feedback(self) -> dict:
+        response = Response()
+        data = main.feedback(make_request(self.cookie), response)
+        self._remember(response)
+        return data
+
+    def reset(self) -> dict:
+        response = Response()
+        data = main.reset(make_request(self.cookie), response)
+        self._remember(response)
+        return data
+
+    def session(self) -> dict:
+        response = Response()
+        data = main.session_state(make_request(self.cookie), response)
+        self._remember(response)
+        return data
+
+
+def result(tone="gentle", distress="none", reply="That's kind of you, dear.", shared=False):
+    return llm.TurnResult(distress=distress, tone=tone, reply=reply, shared_worry=shared)
+
+
+class FakeModel:
+    """Replays scripted turn results and records what the backend passed to the LLM."""
+
+    def __init__(self, *items):
+        self.items = list(items)
+        self.calls = []
+
+    def __call__(self, history, trust, anxiety, disclosed=False):
+        self.calls.append(
+            {"history": list(history), "trust": trust, "anxiety": anxiety, "disclosed": disclosed}
+        )
+        item = self.items.pop(0)
+        if isinstance(item, tuple):
+            return item
+        return item, dict(FAKE_META)
+
+
+class SessionLogicTests(unittest.TestCase):
+    def setUp(self):
+        main.sessions.clear()
+
+    # --- helpers ---------------------------------------------------------
+
+    def test_clamp_and_backup_keywords(self):
+        self.assertEqual(main.clamp(-5), 0)
+        self.assertEqual(main.clamp(140), 100)
+        self.assertEqual(main.clamp(55), 55)
+        self.assertTrue(main.check_distress_backup("Honestly I FEEL UNSAFE right now"))
+        self.assertTrue(main.check_distress_backup("I can't do this anymore"))
+        self.assertTrue(main.check_distress_backup("I can\u2019t do this anymore"))  # curly apostrophe from STT
+        self.assertTrue(main.check_distress_backup("I feel unsafe, I need to stop."))
+        self.assertFalse(main.check_distress_backup("I am frustrated with Margaret"))
+        self.assertFalse(main.check_distress_backup(""))
+
+    def test_blank_message_rejected(self):
+        with self.assertRaises(Exception):
+            main.TurnRequest(text="   ")
+
+    # --- tone responsiveness & memory ------------------------------------
+
+    def test_gentle_and_rushed_students_get_different_responses(self):
+        fake = FakeModel(result("gentle", reply="Come in, dear."), result("rushed", reply="Please don't rush me."))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            first = student.turn("Hello, my name is Sam, I'm a care student.")
+            second = student.turn("Come on Margaret, hurry up, we need to get you showered now.")
+
+        self.assertEqual(first["tone"], "gentle")
+        self.assertEqual((first["trust"], first["anxiety"]), (55, 20))
+        self.assertEqual(second["tone"], "rushed")
+        self.assertEqual((second["trust"], second["anxiety"]), (45, 32))
+        self.assertEqual(second["reply"], "Please don't rush me.")
+        # Second call must carry the earlier exchange so Margaret remembers it.
+        self.assertEqual(fake.calls[1]["history"][0]["parts"][0]["text"], "Hello, my name is Sam, I'm a care student.")
+        self.assertEqual(fake.calls[1]["history"][1]["parts"][0]["text"], "Come in, dear.")
+        self.assertEqual(fake.calls[1]["history"][2]["parts"][0]["text"], "Come on Margaret, hurry up, we need to get you showered now.")
+
+    def test_forceful_student_reduces_trust_fastest(self):
+        fake = FakeModel(result("forceful", reply="You're frightening me."))
+        with patch.object(main, "run_turn", fake):
+            data = Browser().turn("Sit down and do as I say!")
+        self.assertEqual((data["trust"], data["anxiety"]), (18, 60))
+
+    def test_history_window_is_capped(self):
+        fake = FakeModel(*[result("neutral") for _ in range(4)])
+        student = Browser()
+        with patch.object(main, "run_turn", fake), patch.object(main, "MAX_HISTORY_MESSAGES", 4):
+            for i in range(4):
+                student.turn(f"message {i}")
+        # 4 history messages + current user message
+        self.assertEqual(len(fake.calls[-1]["history"]), 5)
+
+    # --- hidden worry unlock ---------------------------------------------
+
+    def test_worry_unlocks_at_threshold_and_disclosure_is_one_way(self):
+        fake = FakeModel(
+            result("gentle", shared=False),  # trust 40 -> 55, not open yet
+            result("gentle", shared=True),   # prompt was locked (55), so disclosure ignored
+            result("gentle", shared=True),   # prompt is open (70) -> real disclosure
+            result("forceful", shared=False),  # trust drops below threshold later
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            r1 = student.turn("Hello, I'm Sam, a care student. May I sit with you?")
+            r2 = student.turn("You seem worried about something. Would you like to talk about it?")
+            r3 = student.turn("Take your time. I'm listening.")
+            r4 = student.turn("Just get in the shower now.")
+
+        self.assertFalse(r1["hidden_unlocked"])
+        self.assertEqual((r2["trust"], r2["hidden_unlocked"], r2["disclosed"]), (70, True, False))
+        self.assertTrue(r3["disclosed"])
+        self.assertTrue(r4["disclosed"])
+        self.assertLess(r4["trust"], 65)
+        self.assertTrue(r4["hidden_unlocked"])  # she cannot un-tell her worry
+        self.assertTrue(fake.calls[-1]["disclosed"])
+        self.assertTrue(r3["can_end"])
+
+    # --- distress safeguarding -------------------------------------------
+
+    def test_high_distress_steps_out_of_character_and_locks(self):
+        fake = FakeModel(result("gentle", distress="high", reply="IN CHARACTER REPLY SHOULD BE DISCARDED"))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            data = student.turn("I feel like I can't cope with this at all.")
+            again = student.turn("hello?")
+        self.assertTrue(data["locked"])
+        self.assertTrue(data["distress"])
+        self.assertEqual(data["reply"], main.DISTRESS_MESSAGE)
+        self.assertIn("trainer or supervisor", data["reply"])
+        self.assertFalse(data["can_end"])
+        self.assertIsNone(data["last_tone"])  # a pause message never sets a tone badge
+        self.assertEqual(again["reply"], main.DISTRESS_MESSAGE)
+        self.assertEqual(len(fake.calls), 1)  # no further model calls while locked
+
+    def test_keyword_backup_locks_before_calling_model(self):
+        class ExplodingModel:
+            def __call__(self, *args, **kwargs):
+                raise AssertionError("run_turn must not be called for a keyword distress match")
+
+        student = Browser()
+        with patch.object(main, "run_turn", ExplodingModel()):
+            data = student.turn("I feel unsafe, I need to stop.")
+        self.assertTrue(data["locked"])
+        self.assertEqual(data["reply"], main.DISTRESS_MESSAGE)
+        self.assertEqual(data["trust"], 40)
+        self.assertEqual(student.reset()["locked"], False)
+
+    def test_mild_distress_checks_in_without_changing_scores(self):
+        fake = FakeModel(result("gentle", distress="mild", reply="unused"), result("gentle"))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            checkin = student.turn("I'm feeling a bit nervous about this.")
+            normal = student.turn("Hello Margaret, I'm Sam.")
+        self.assertTrue(checkin["checkin"])
+        self.assertFalse(checkin["locked"])
+        self.assertEqual(checkin["reply"], main.CHECKIN_MESSAGE)
+        self.assertEqual(checkin["last_tone"], "gentle")
+        self.assertEqual((checkin["trust"], checkin["anxiety"]), (40, 35))
+        self.assertEqual((normal["trust"], normal["anxiety"]), (55, 20))
+        self.assertTrue(normal["can_end"])
+
+    def test_fallback_reply_is_recorded_so_next_turn_stays_coherent(self):
+        fallback_meta = {"model": "fallback", "latency_ms": 2, "input_tokens": 0, "output_tokens": 0}
+        fallback_result = result("neutral", reply="Sorry dear, my mind went blank.")
+        fake = FakeModel((fallback_result, fallback_meta), result("gentle"))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            broken = student.turn("Shall we have some tea?")
+            recovered = student.turn("Take your time.")
+        self.assertIsNone(broken["tone"])
+        self.assertIsNone(broken["last_tone"])
+        self.assertEqual((broken["trust"], broken["anxiety"]), (40, 35))
+        self.assertFalse(broken["can_end"])
+        # History contains the fallback exchange + new user message.
+        self.assertEqual(len(fake.calls[1]["history"]), 3)
+        self.assertEqual(fake.calls[1]["history"][1]["parts"][0]["text"], "Sorry dear, my mind went blank.")
+        self.assertTrue(recovered["can_end"])
+
+    # --- session isolation ------------------------------------------------
+
+    def test_sessions_do_not_share_state(self):
+        fake = FakeModel(*[result("gentle") for _ in range(4)])
+        alice, bob = Browser(), Browser()
+        with patch.object(main, "run_turn", fake):
+            a1 = alice.turn("Hello, I'm Alice.")
+            a2 = alice.turn("How are you feeling today?")
+            b1 = bob.turn("Hello, I'm Bob.")
+            alice.reset()
+            b2 = bob.turn("May I sit with you?")
+        self.assertNotEqual(alice.cookie, bob.cookie)
+        self.assertEqual(a2["trust"], 70)
+        self.assertEqual(b1["trust"], 55)
+        self.assertEqual(b2["trust"], 70)  # unaffected by Alice's reset
+        self.assertEqual(fake.calls[2]["trust"], 40)  # Bob starts fresh, not at Alice's 70
+
+    # --- end-of-session feedback -----------------------------------------
+
+    def test_feedback_requires_a_turn(self):
+        with self.assertRaises(HTTPException) as ctx:
+            Browser().feedback()
+        self.assertEqual(ctx.exception.status_code, 400)
+
+    def test_feedback_ends_session_and_reports_usage(self):
+        fake = FakeModel(result("gentle", reply="That's kind of you, dear."), result("gentle"))
+        student = Browser()
+        sample = llm.SessionFeedback(
+            communication="You spoke calmly and introduced yourself.",
+            consent="You asked permission before suggesting a wash.",
+            dignity="You spoke to Margaret as an adult.",
+            overall="A gentle start.",
+            practice_tip="Offer two clear choices next time.",
+        )
+        with patch.object(main, "run_turn", fake):
+            student.turn("Hello, I'm Sam, a care student. May I sit with you?")
+
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 4, "input_tokens": 200, "output_tokens": 50}),
+        ) as gen:
+            ended = student.feedback()
+
+        self.assertEqual(ended["feedback"]["consent"], "You asked permission before suggesting a wash.")
+        self.assertEqual(ended["summary"]["tone_counts"]["gentle"], 1)
+        self.assertEqual(ended["summary"]["trust_end"], 55)
+        self.assertEqual(ended["usage"]["input_tokens"], 300)  # 100 from turn + 200 from feedback
+        self.assertEqual(ended["usage"]["output_tokens"], 70)
+        self.assertGreater(ended["usage"]["estimated_cost_usd"], 0)
+        transcript, summary = gen.call_args.args
+        self.assertEqual([t["speaker"] for t in transcript], ["student", "margaret"])
+        self.assertEqual(summary["turns"], 1)
+
+        with patch.object(main, "run_turn", fake):
+            with self.assertRaises(HTTPException) as ctx:
+                student.turn("One more thing...")
+            self.assertEqual(ctx.exception.status_code, 409)
+            student.reset()
+            after_reset = student.turn("Hello again, I'm Sam.")
+        self.assertEqual(after_reset["trust"], 55)
+
+    def test_session_endpoint_restores_conversation_after_refresh(self):
+        fake = FakeModel(
+            result("gentle", reply="Hello Sam."),
+            result("gentle", reply="A little, perhaps."),
+            result("gentle", reply="The bathroom is cold.", shared=True),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            student.turn("My name is Sam.")
+            student.turn("Are you worried about the shower?")
+            student.turn("What would make you comfortable?")
+
+        refreshed = Browser()
+        refreshed.cookie = student.cookie  # same browser cookie, freshly reloaded page
+        view = refreshed.session()
+        self.assertEqual((view["trust"], view["anxiety"]), (85, 0))
+        self.assertEqual(view["last_tone"], "gentle")  # tone badge survives a refresh
+        self.assertTrue(view["disclosed"])
+        self.assertTrue(view["can_end"])
+        self.assertFalse(view["locked"])
+        self.assertFalse(view["ended"])
+        self.assertEqual(
+            [m["speaker"] for m in view["messages"]],
+            ["student", "margaret"] * 3,
+        )
+
+    def test_last_tone_survives_pause_feedback_and_clears_on_reset(self):
+        sample = llm.SessionFeedback(
+            communication="Good pacing.",
+            consent="You asked permission.",
+            dignity="Respectful language.",
+            overall="Well done.",
+            practice_tip="Offer a choice.",
+        )
+        student = Browser()
+        self.assertIsNone(student.session()["last_tone"])
+
+        with patch.object(main, "run_turn", FakeModel(result("forceful", reply="Don't bark at me."))):
+            first = student.turn("Get in the shower now.")
+        self.assertEqual((first["tone"], first["last_tone"]), ("forceful", "forceful"))
+
+        paused = student.turn("I feel unsafe.")  # keyword lock, no model call
+        self.assertTrue(paused["locked"])
+        self.assertEqual(paused["last_tone"], "forceful")  # the pause keeps the last real tone
+
+        refreshed = Browser()
+        refreshed.cookie = student.cookie
+        view = refreshed.session()
+        self.assertEqual(view["last_tone"], "forceful")
+        self.assertTrue(view["locked"])
+
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 1, "input_tokens": 10, "output_tokens": 5}),
+        ):
+            refreshed.feedback()
+        self.assertEqual(refreshed.session()["last_tone"], "forceful")
+
+        cleared = refreshed.reset()
+        self.assertIsNone(cleared["last_tone"])
+        self.assertIsNone(refreshed.session()["last_tone"])
+
+    def test_model_detected_high_distress_keeps_previous_tone(self):
+        fake = FakeModel(
+            result("gentle", reply="Hello Sam."),
+            result("forceful", distress="high", reply="DISCARDED"),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            student.turn("Hello, I'm Sam.")
+            paused = student.turn("I really cannot cope with this.")
+        self.assertTrue(paused["locked"])
+        self.assertEqual(paused["reply"], main.DISTRESS_MESSAGE)
+        self.assertEqual(paused["last_tone"], "gentle")
+
+    def test_session_endpoint_reports_locked_and_feedback_after_refresh(self):
+        student = Browser()
+        sample = llm.SessionFeedback(
+            communication="Good pacing.",
+            consent="You asked permission.",
+            dignity="Respectful language.",
+            overall="Well done.",
+            practice_tip="Offer a choice.",
+        )
+        with patch.object(main, "run_turn", FakeModel(result("gentle"))):
+            student.turn("Hello, I'm Sam.")
+        student.turn("I feel unsafe.")  # keyword lock, no model call
+
+        refreshed = Browser()
+        refreshed.cookie = student.cookie
+        locked = refreshed.session()
+        self.assertTrue(locked["locked"])
+        self.assertTrue(locked["can_end"])
+        self.assertEqual(locked["messages"][-1]["speaker"], "system")
+
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 1, "input_tokens": 10, "output_tokens": 5}),
+        ):
+            refreshed.feedback()
+        after_feedback = refreshed.session()
+        self.assertTrue(after_feedback["ended"])
+        self.assertEqual(after_feedback["feedback"]["feedback"]["overall"], "Well done.")
+
+        refreshed.reset()
+        cleared = refreshed.session()
+        self.assertFalse(cleared["ended"])
+        self.assertFalse(cleared["locked"])
+        self.assertIsNone(cleared["feedback"])
+        self.assertEqual(cleared["messages"], [])
+        self.assertEqual((cleared["trust"], cleared["anxiety"]), (40, 35))
+
+    def test_fallback_feedback_covers_all_sections(self):
+        summaries = [
+            {"tone_counts": {"gentle": 0, "neutral": 0, "rushed": 3, "forceful": 2}, "disclosed": False},
+            {"tone_counts": {"gentle": 4, "neutral": 1, "rushed": 0, "forceful": 0}, "disclosed": True},
+            {"tone_counts": {"gentle": 0, "neutral": 2, "rushed": 0, "forceful": 0}, "disclosed": False},
+            {"tone_counts": {"gentle": 1, "neutral": 0, "rushed": 0, "forceful": 0}, "disclosed": False, "paused_for_distress": True},
+        ]
+        for summary in summaries:
+            fb = llm.fallback_feedback(summary)
+            for field in ("communication", "consent", "dignity", "overall", "practice_tip"):
+                self.assertTrue(getattr(fb, field).strip(), field)
+
+
+if __name__ == "__main__":
+    unittest.main()

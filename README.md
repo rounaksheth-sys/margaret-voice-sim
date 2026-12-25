@@ -1,0 +1,101 @@
+# Talk with Margaret
+
+A voice-first training simulation for care students. The student speaks with **Margaret**, a fictional 82-year-old care-home resident with mild memory loss who is reluctant to have a shower. She responds by voice, remembers the conversation, reacts differently to rushed or forceful communication than to patient, respectful communication, and pauses the simulation to point the student to their trainer if they become genuinely distressed. At the end, the student gets short coaching feedback on **communication, consent and dignity**.
+
+All content is fictional. No real student or resident data is collected.
+
+Voice has a single path, with no settings to pick:
+
+- **Input:** the mic records a short clip and the server transcribes it with Gemini audio input (strict verbatim prompt, temperature 0). The transcript lands in the text box so the student can fix slips, press **↺ Redo**, or edit before **Send** — except a voice-captured distress phrase ("I feel unsafe", "I can't do this anymore"…), which is sent straight away so the safeguard cannot be delayed (or withheld out of worry about being judged) by having to press Send.
+- **Output:** Margaret replies in one fixed natural British female voice (`en-GB-SoniaNeural` via edge-tts). The reply is revealed *voice-first*: a three-dot typing bubble shows while the complete MP3 clip is prepared, then the caption and her voice start together. If the neural voice is unreachable, replies fall back automatically to the browser's built-in speech synthesis; if transcription is unavailable, the status line asks the student to type.
+- Audio clips are sent to the server/Gemini for transcription and are not stored; reply text is sent to the edge-tts service for speech. Nothing is written to disk.
+
+## Quick start
+
+Requires Python 3.11+, network access, and Chrome or Edge (for microphone input).
+
+```powershell
+cd margaret-voice-sim
+python -m venv venv
+.\venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# .env (never commit this file)
+# GEMINI_API_KEY=your-key
+# GEMINI_MODEL=gemini-3.5-flash-lite
+
+.\venv\Scripts\python.exe -m uvicorn main:app --reload
+```
+
+On Windows cmd, use `venv\Scripts\python -m uvicorn main:app --reload` (or activate the venv first with `venv\Scripts\activate`).
+
+Open <http://127.0.0.1:8000> in Chrome or Edge, allow microphone access, and click **Click to Speak** — speak, pause for ~1.5–2 s, and the transcript appears in the text box so you can edit it, press **↺ Redo** to say it again, or press **Send** — or just type in the text box (useful in quiet rooms or unsupported browsers). Saying a distress phrase out loud (for example "I feel unsafe") pauses the simulation as soon as the words are transcribed, without needing Send.
+
+### Environment variables
+
+| Variable | Required | Default | Purpose |
+| --- | --- | --- | --- |
+| `GEMINI_API_KEY` | Yes | — | Read by the `google-genai` client |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Primary model for role-play and feedback |
+| `GEMINI_FALLBACK_MODEL` | No | `gemini-3.5-flash-lite` | Second model tried if the primary fails |
+| `GEMINI_STT_MODEL` | No | same as `GEMINI_MODEL` | Model used to transcribe mic clips |
+| `PRICE_INPUT_PER_M` | No | `0.30` | USD per 1M input tokens, used only for cost estimate |
+| `PRICE_OUTPUT_PER_M` | No | `2.50` | USD per 1M output tokens, used only for cost estimate |
+
+## How it maps to the brief
+
+| Requirement | Where it lives |
+| --- | --- |
+| Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip → `POST /api/transcribe` (Gemini audio) → transcript in the text box for editing or **Redo** before Send; replies → `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) → complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
+| Stay in character, remember earlier turns | `build_system_prompt` + history window in `llm.py`; prompt rules for memory, names, and never inventing promises |
+| Rushed/forceful vs patient/respectful | LLM classifies tone (`gentle`, `neutral`, `rushed`, `forceful`); fixed trust/anxiety deltas in `main.py`; prompt makes Margaret's behaviour match |
+| Step out of character on student distress | `"high"` distress discards Margaret's reply and locks the session with a trainer referral; `"mild"` gives a check-in; keyword backup runs before the model call, and a voice-captured distress phrase is auto-sent so it can never sit unsent in the text box |
+| End with feedback on communication, consent and dignity | `POST /api/feedback` → coach prompt returns `SessionFeedback`; shown in-page; deterministic fallback if the API is down |
+| No real student/resident data | All fictional; no accounts; in-memory per-browser sessions that expire after 2 hours. A short audio clip is sent to Gemini for transcription and reply text is sent to the edge-tts service for speech; nothing is written to disk. If replies fall back to browser speech, that speech stays on the device. |
+
+## API
+
+| Endpoint | Body | Returns |
+| --- | --- | --- |
+| `POST /api/turn` | `{ "text": "..." }` (1–1000 chars) | Margaret's reply, `tone`, `trust`, `anxiety`, `locked`, `disclosed`, `can_end`, `last_tone`, optional `checkin` |
+| `POST /api/feedback` | — | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and estimated cost. Ends the session. |
+| `POST /api/reset` | — | Clears the current browser session, including the tone badge (`last_tone`) |
+| `GET /api/session` | — | Restores this browser's state after a page refresh: messages, meters, `last_tone`, locked/ended flags, last feedback |
+| `POST /api/transcribe` | `{ "audio_base64": "...", "mime_type": "audio/webm" }` (≤ 8 MB clip) | `{ "text": "..." }` verbatim transcript via Gemini (strict prompt, temperature 0); 400 on bad format/data, 503 if the service fails |
+| `POST /api/speak` | `{ "text": "..." }` | `{ "audio_base64": "...", "mime_type": "audio/mpeg" }` — one complete MP3 in the fixed voice `en-GB-SoniaNeural`; 400 on blank text, 503 if neural TTS is unavailable (a `voice` field from older clients is ignored) |
+
+Each browser gets an `HttpOnly` session cookie (`margaret_sid`), so concurrent students never share trust, history, or a distress lock-out.
+
+## Scoring
+
+Trust starts at 40 and anxiety at 35 (both clamped 0–100).
+
+| Student tone | Trust | Anxiety |
+| --- | --- | --- |
+| gentle | +15 | −15 |
+| neutral | +2 | 0 |
+| rushed | −10 | +12 |
+| forceful | −22 | +25 |
+
+At trust ≥ 65 Margaret is willing to share her private worry (cold bathroom, embarrassment undressing, fear of slipping) if the student asks gently. Once she has actually shared it (`shared_worry` in the structured reply), it stays disclosed even if trust later falls.
+
+The tone badge shows the latest non-blank tone and is stored as `last_tone`, so a page refresh or a distress pause does not wipe it; only **Reset** clears it.
+
+## Tests
+
+No network or API key needed:
+
+```powershell
+.\venv\Scripts\python.exe -m unittest discover -s tests -v
+```
+
+28 tests covering tone deltas, score clamping, history windowing, trust unlock and one-way disclosure, high/mild/keyword distress handling (including curly-apostrophe transcripts), fallback coherence, per-session isolation, feedback gating and usage accounting, session restore after a page refresh, `last_tone` restore across refresh/pause/feedback/reset, strict STT settings with retry behaviour, fixed-voice MP3 synthesis, and the `/api/speak` endpoint (base64 clip, legacy `voice` field ignored, blank text, 503 on failure).
+
+## Files
+
+- `main.py` — FastAPI app, sessions, state machine, distress safeguards, feedback endpoint, transcription and speech endpoints
+- `llm.py` — Gemini prompts, structured schemas (`TurnResult`, `SessionFeedback`), retries/fallbacks, cost estimate
+- `voice.py` — Gemini speech-to-text (strict verbatim prompt) and edge-tts speech in one fixed voice (`en-GB-SoniaNeural`)
+- `static/` — single-page UI (HTML/CSS/JS)
+- `tests/test_logic.py`, `tests/test_voice.py` — deterministic unit tests
+- `DESIGN_NOTE.md` — one-page design note (choices, limitations, cost per session, next steps)
+- `DEMO_SCRIPT.md` — timed shot list for the 3-minute demo video

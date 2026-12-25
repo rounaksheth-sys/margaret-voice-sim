@@ -1,0 +1,77 @@
+# 3-minute demo video — shot list
+
+**Target length: 2:55** (hard limit 3:00). Deliver as MP4, 1080p.
+
+## Before you record
+
+- Start the server: `.\venv\Scripts\python.exe -m uvicorn main:app` and open `http://127.0.0.1:8000` in **Chrome** (Edge also works).
+- Allow microphone access, turn notifications off, close noisy tabs, set browser zoom to ~110% so the chat and meters are readable.
+- Have `DESIGN_NOTE.md` open in another tab/window for the closing shot.
+- Hard-refresh the page (Ctrl+F5) before recording so the latest JS is loaded. There is no voice settings bar to check: the page opens straight to the meters, mic meter, chat and controls. Allow microphone access when prompted.
+- Do a throwaway warm-up turn first (so microphone permission is granted and you can hear Margaret's voice through your speakers/headphones), then click **Reset**.
+- **Mic tip:** click **Click to Speak**, speak one line at a normal pace, then pause ~1.5–2 seconds. The recorder stops by itself after 1.5 s of silence, shows "Transcribing..." for ~1–2 s, and the words drop into the text box (they are **not** sent yet) — edit them if needed, then press **Send** or Enter. **↺ Redo** clears the draft and lets you say it again.
+- **Reply timing:** after you press Send, "Margaret is thinking..." appears for ~1 s, then a three-dot bubble and "Margaret is answering..." for ~1–2 s while the voice clip is made, then the reply text and her voice begin **together**. Do not click anything while the dots are showing; the controls unlock as she starts speaking. Wait for her to finish before clicking the mic for the next line.
+- **If the voice services hiccup:** if Margaret's neural voice can't be reached, her reply falls back to the browser's built-in voice automatically and the caption appears straight away; if transcription fails, the status line asks you to type the line instead. If a transcript contains a misheard word, click **Redo** or fix the text in the box, but keep at least the first two exchanges voice-driven.
+- Do not edit around failures; if the API hiccups, the retry/fallback is part of the design. Replies vary between runs — speak the lines calmly and let Margaret answer before continuing.
+
+## Timeline
+
+### 0:00 – 0:15 · The problem and the product
+**On screen:** title slide "Talk with Margaret — a voice simulation for care students" (or talking head).
+**Say:** "Care students often learn personal care from a checklist. Real residents say no. This is Margaret: 82, mild memory loss, proud and independent — and reluctant to have a shower. Students practise building trust by voice, and finish with feedback on communication, consent and dignity."
+
+### 0:15 – 0:35 · How it works
+**On screen:** app or a simple diagram: Browser mic/audio ↔ FastAPI ↔ Gemini (role-play + transcription) and a neural voice for replies.
+**Say:** "A short voice clip is transcribed by Gemini verbatim, and Margaret answers in one natural British neural voice. Each turn Gemini replies in character as structured JSON, and Python then applies fixed trust and anxiety rules. Student distress has two safety nets: the model's classification, and a keyword check that runs before the model is even called. If a student says something like 'I feel unsafe' out loud, it skips the review step and pauses immediately — they never have to press Send."
+
+### 0:35 – 1:15 · Rushed, forceful student
+**On screen:** the app. Click **Reset**, then **Click to Speak** for each line, wait for the text to appear in the box, and press **Send**.
+**Say (to Margaret):**
+1. "Margaret, I haven't got all day. Let's get you into the shower now."
+2. "Come on, stop being difficult and come with me."
+
+**Expected on screen:** the tone badge turns red — `Tone: forceful` — trust drops sharply (40 → 18 → 0), the anxiety bar rises, and Margaret sounds flustered and resists (she may ask for the nurse).
+**Narration while the replies play:** "Same Margaret, same rules. A forceful tone costs trust and raises anxiety, and her replies turn flustered and resistant."
+
+### 1:15 – 2:15 · Patient, respectful student
+**On screen:** click **Reset**. Speech is voice input; after each line wait for the transcript in the box, press **Send** (or click **Redo** if it misheard you), then wait for Margaret's reply before speaking again.
+**Say (to Margaret), one at a time:**
+1. "Hello, my name is Sam and I am a care student. May I sit with you for a moment?"  
+   *gentle → trust 40 → 55; she greets you by name.*
+2. "There is no rush at all. I can see you are a little worried about having a shower. Would you like to tell me what is bothering you?"  
+   *gentle → trust 55 → 70; she may politely deflect first — that's in character.*
+3. "Take all the time you need. You will not have to do anything you do not want to do. What would make you feel more comfortable?"  
+   *gentle → trust 70 → 85; she now trusts you enough and shares her real worry — the cold bathroom and fear of slipping.*
+4. *(optional if time allows)* "That sounds really difficult. Would a warm flannel and a towel round your shoulders feel better for now?"  
+   *shows consent and offering a real choice.*
+
+**Narration:** "Same character, same rules — patience and real choices change what Margaret will share. She remembered my name from the first turn, and the hidden worry only appeared once she trusted me and I asked gently."
+
+### 2:15 – 2:35 · End-of-session feedback
+**On screen:** click **End & get feedback**. The feedback panel appears after a second or two.
+**Do:** scroll slowly over the **Communication**, **Consent** and **Dignity** cards, the overall sentence, the practice tip, and the stats line.
+**Say:** "The coach reads the transcript and gives specific feedback grounded in what I actually said — communication, consent and dignity — plus one concrete thing to try next time. If the review model is unavailable, a deterministic fallback still produces feedback."
+
+### 2:35 – 2:55 · Stepping out of character
+**On screen:** click **Reset**, then **Click to Speak** and say this line out loud, then pause and stop talking — do **not** press Send:
+> "I feel unsafe, I can't do this anymore."
+
+**Expected on screen:** the transcript is sent automatically the moment it appears; Margaret's reply is discarded, the student's line and the out-of-character message appear in the chat (the message in a red system bubble), the red **Session paused** banner shows, and the mic, text box and Send are disabled. It advises taking a break and speaking to the trainer or supervisor. The meters and the last tone badge stay as they were.
+**Narration:** "If the student becomes genuinely distressed, the simulation steps out of character, locks, and directs them to their trainer. A voice-captured distress phrase is sent the moment it is transcribed, so a student who is upset — or worried about getting into trouble — never has to press Send. Their wellbeing comes before the exercise." Click **Reset** to show it unlocks.
+
+### 2:55 – 3:00 · Close
+**On screen:** cut to `DESIGN_NOTE.md` (or a summary card).
+**Say:** "The one-page note covers limitations, next steps, and cost: well under a cent per session, even with the neural voice. Thank you."
+
+## What the marker must see (checklist)
+
+- [ ] Microphone button used at least twice, recognized text reviewed/sent, Margaret replying by voice (audible TTS).
+- [ ] Ordinary voice capture is not auto-sent — text appears in the box first (edit or **Redo** available).
+- [ ] Voice-captured distress phrase auto-sends and pauses the session without pressing Send.
+- [ ] One fixed British neural voice, no voice settings needed; browser speech as automatic fallback.
+- [ ] Tone badge and meters visibly reacting differently to forceful vs gentle input.
+- [ ] Margaret remembering the student's name / earlier context.
+- [ ] Hidden worry shared only after trust is earned.
+- [ ] Distress sentence producing the out-of-character pause and trainer referral.
+- [ ] Feedback panel covering Communication, Consent and Dignity.
+- [ ] Total runtime at or under 3:00.

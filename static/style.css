@@ -140,6 +140,24 @@ header {
 .fill.trust { background: #16a34a; }
 .fill.anxiety { background: #ea580c; }
 
+.mic-meter {
+  height: 6px;
+  background: #e5e7eb;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 10px;
+  opacity: 0.35;
+  transition: opacity 0.2s;
+}
+.mic-meter.active { opacity: 1; }
+.mic-meter.pulse { box-shadow: 0 0 0 2px rgba(220, 38, 38, 0.25); }
+.mic-level {
+  height: 100%;
+  width: 0;
+  background: #dc2626;
+  transition: width 0.08s linear;
+}
+
 .distress-banner {
   background: #fef2f2;
   border: 1px solid #fca5a5;
@@ -151,10 +169,81 @@ header {
 }
 .distress-banner p { margin: 4px 0 0; }
 
+.msg.typing {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 14px 16px;
+}
+.msg.typing span {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #9aa5b1;
+  animation: typing-bounce 1s infinite ease-in-out;
+}
+.msg.typing span:nth-child(2) { animation-delay: 0.15s; }
+.msg.typing span:nth-child(3) { animation-delay: 0.3s; }
+@keyframes typing-bounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.45; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+
 .msg.system {
   align-self: center;
   max-width: 92%;
   background: #fef2f2;
   color: #991b1b;
   border: 1px solid #fca5a5;
+}
+
+.controls {
+  flex-wrap: wrap;
+}
+
+.feedback {
+  border: 1px solid #bfdbfe;
+  background: #eff6ff;
+  border-radius: 10px;
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.feedback h2 {
+  margin: 0 0 6px;
+  font-size: 1.1rem;
+  color: #1e3a8a;
+}
+.feedback-intro {
+  margin: 0 0 12px;
+  font-weight: 600;
+  color: #1f2933;
+}
+.feedback-card {
+  background: #fff;
+  border: 1px solid #dbeafe;
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+.feedback-card h3 {
+  margin: 0 0 4px;
+  font-size: 0.9rem;
+  color: #1d4ed8;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+}
+.feedback-card p {
+  margin: 0;
+  line-height: 1.45;
+  font-size: 0.95rem;
+}
+.feedback-tip {
+  margin: 10px 0 6px;
+  font-size: 0.95rem;
+  color: #1f2933;
+}
+.feedback-stats {
+  margin: 0;
+  font-size: 0.8rem;
+  color: #4b5563;
 }
