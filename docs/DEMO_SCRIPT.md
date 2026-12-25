@@ -6,7 +6,7 @@
 
 - Start the server: `.\venv\Scripts\python.exe -m uvicorn main:app` and open `http://127.0.0.1:8000` in **Chrome** (Edge also works).
 - Allow microphone access, turn notifications off, close noisy tabs, set browser zoom to ~110% so the chat and meters are readable.
-- Have `DESIGN_NOTE.md` open in another tab/window for the closing shot.
+- Have `docs/DESIGN_NOTE.md` open in another tab/window for the closing shot.
 - Hard-refresh the page (Ctrl+F5) before recording so the latest JS is loaded. There is no voice settings bar to check: the page opens straight to the meters, mic meter, chat and controls. Allow microphone access when prompted.
 - Do a throwaway warm-up turn first (so microphone permission is granted and you can hear Margaret's voice through your speakers/headphones), then click **Reset**.
 - **Mic tip:** click **Click to Speak**, speak one line at a normal pace, then pause ~1.5–2 seconds. The recorder stops by itself after 1.5 s of silence, shows "Transcribing..." for ~1–2 s, and the words drop into the text box (they are **not** sent yet) — edit them if needed, then press **Send** or Enter. **↺ Redo** clears the draft and lets you say it again.
@@ -60,7 +60,7 @@
 **Narration:** "If the student becomes genuinely distressed, the simulation steps out of character, locks, and directs them to their trainer. A voice-captured distress phrase is sent the moment it is transcribed, so a student who is upset — or worried about getting into trouble — never has to press Send. Their wellbeing comes before the exercise." Click **Reset** to show it unlocks.
 
 ### 2:55 – 3:00 · Close
-**On screen:** cut to `DESIGN_NOTE.md` (or a summary card).
+**On screen:** cut to `docs/DESIGN_NOTE.md` (or a summary card).
 **Say:** "The one-page note covers limitations, next steps, and cost: well under a cent per session, even with the neural voice. Thank you."
 
 ## What the marker must see (checklist)

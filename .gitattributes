@@ -1,0 +1,7 @@
+# Normalise line endings in the repo (LF) regardless of the OS used to edit.
+* text=auto eol=lf
+
+# Binary assets
+*.png binary
+*.jpg binary
+*.mp3 binary
