@@ -23,8 +23,10 @@ def _get_client() -> genai.Client:
 
 
 def _model_candidates() -> list[str]:
+    """Models to try, each with two attempts. With no GEMINI_FALLBACK_MODEL set
+    this is just the primary model, which is therefore simply retried."""
     preferred = os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
-    fallback = os.environ.get("GEMINI_FALLBACK_MODEL", DEFAULT_MODEL)
+    fallback = os.environ.get("GEMINI_FALLBACK_MODEL")
     return list(dict.fromkeys(m for m in (preferred, fallback) if m))
 
 

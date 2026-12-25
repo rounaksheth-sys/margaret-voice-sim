@@ -29,6 +29,11 @@ const DISTRESS_PHRASES = [
   "i can't do this anymore",
   "panic attack",
   "i feel unsafe",
+  // Self-harm phrases, kept identical to DISTRESS_BACKUP_PHRASES in main.py.
+  "kill myself",
+  "want to die",
+  "hurt myself",
+  "end my life",
 ];
 
 // --- state ----------------------------------------------------------------

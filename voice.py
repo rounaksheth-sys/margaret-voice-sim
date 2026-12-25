@@ -51,8 +51,10 @@ class Transcript(BaseModel):
 
 
 def _stt_models() -> list[str]:
-    preferred = os.environ.get("GEMINI_STT_MODEL", DEFAULT_MODEL)
-    fallback = os.environ.get("GEMINI_FALLBACK_MODEL", DEFAULT_MODEL)
+    """Models to try for transcription. Defaults to GEMINI_MODEL (or the built-in
+    default) and, only if set, an optional GEMINI_FALLBACK_MODEL; each is retried."""
+    preferred = os.environ.get("GEMINI_STT_MODEL") or os.environ.get("GEMINI_MODEL", DEFAULT_MODEL)
+    fallback = os.environ.get("GEMINI_FALLBACK_MODEL")
     return list(dict.fromkeys(m for m in (preferred, fallback) if m))
 
 

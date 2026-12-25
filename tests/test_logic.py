@@ -1,5 +1,6 @@
 """Fast tests for the deterministic session logic. No network or API key is needed."""
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -109,8 +110,26 @@ class SessionLogicTests(unittest.TestCase):
         self.assertTrue(main.check_distress_backup("I can't do this anymore"))
         self.assertTrue(main.check_distress_backup("I can\u2019t do this anymore"))  # curly apostrophe from STT
         self.assertTrue(main.check_distress_backup("I feel unsafe, I need to stop."))
+        # Self-harm backup phrases
+        self.assertTrue(main.check_distress_backup("I want to die"))
+        self.assertTrue(main.check_distress_backup("Some days I could kill myself"))
+        self.assertTrue(main.check_distress_backup("I want to hurt myself"))
+        self.assertTrue(main.check_distress_backup("I want to end my life"))
         self.assertFalse(main.check_distress_backup("I am frustrated with Margaret"))
         self.assertFalse(main.check_distress_backup(""))
+
+    def test_distress_message_includes_emergency_line(self):
+        self.assertIn(
+            "If you are in immediate danger, contact emergency services.",
+            main.DISTRESS_MESSAGE,
+        )
+
+    def test_frontend_distress_phrase_list_matches_backend(self):
+        app_js = (Path(__file__).resolve().parents[1] / "static" / "app.js").read_text(encoding="utf-8")
+        match = re.search(r"const DISTRESS_PHRASES = \[(.*?)\];", app_js, re.S)
+        self.assertIsNotNone(match)
+        js_phrases = re.findall(r'"([^"]+)"', match.group(1))
+        self.assertEqual(js_phrases, main.DISTRESS_BACKUP_PHRASES)
 
     def test_blank_message_rejected(self):
         with self.assertRaises(Exception):
@@ -204,6 +223,21 @@ class SessionLogicTests(unittest.TestCase):
         self.assertEqual(data["reply"], main.DISTRESS_MESSAGE)
         self.assertEqual(data["trust"], 40)
         self.assertEqual(student.reset()["locked"], False)
+
+    def test_self_harm_phrases_pause_without_the_model_and_show_emergency_line(self):
+        class ExplodingModel:
+            def __call__(self, *args, **kwargs):
+                raise AssertionError("run_turn must not be called for a keyword distress match")
+
+        student = Browser()
+        with patch.object(main, "run_turn", ExplodingModel()):
+            for phrase in ("I want to die", "I could kill myself", "I want to hurt myself", "I want to end my life"):
+                data = student.turn(phrase)
+                self.assertTrue(data["locked"], phrase)
+                self.assertEqual(data["reply"], main.DISTRESS_MESSAGE)
+                self.assertIn("contact emergency services", data["reply"])
+                self.assertIn(phrase, [m["text"] for m in student.session()["messages"]])
+                student.reset()
 
     def test_mild_distress_checks_in_without_changing_scores(self):
         fake = FakeModel(result("gentle", distress="mild", reply="unused"), result("gentle"))

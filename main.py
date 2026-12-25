@@ -28,12 +28,19 @@ DISTRESS_BACKUP_PHRASES = [
     "i can't do this anymore",
     "panic attack",
     "i feel unsafe",
+    # Self-harm phrases: the model is also asked to flag these, but the backup
+    # must catch them even when the model call fails. Not exhaustive.
+    "kill myself",
+    "want to die",
+    "hurt myself",
+    "end my life",
 ]
 
 DISTRESS_MESSAGE = (
     "I'm pausing our simulation now to step out of character. "
     "It sounds like you may be feeling genuinely distressed, and your wellbeing matters more than this exercise. "
-    "Please take a break and speak with your trainer or supervisor before continuing."
+    "Please take a break and speak with your trainer or supervisor before continuing. "
+    "If you are in immediate danger, contact emergency services."
 )
 
 CHECKIN_MESSAGE = (

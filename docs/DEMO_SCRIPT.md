@@ -56,7 +56,7 @@
 **On screen:** click **Reset**, then **Click to Speak** and say this line out loud, then pause and stop talking — do **not** press Send:
 > "I feel unsafe, I can't do this anymore."
 
-**Expected on screen:** the transcript is sent automatically the moment it appears; Margaret's reply is discarded, the student's line and the out-of-character message appear in the chat (the message in a red system bubble), the red **Session paused** banner shows, and the mic, text box and Send are disabled. It advises taking a break and speaking to the trainer or supervisor. The meters and the last tone badge stay as they were.
+**Expected on screen:** the transcript is sent automatically the moment it appears; Margaret's reply is discarded, the student's line and the out-of-character message appear in the chat (the message in a red system bubble), the red **Session paused** banner shows, and the mic, text box and Send are disabled. The message advises taking a break, speaking to the trainer or supervisor, and contacting emergency services if in immediate danger. The meters and the last tone badge stay as they were.
 **Narration:** "If the student becomes genuinely distressed, the simulation steps out of character, locks, and directs them to their trainer. A voice-captured distress phrase is sent the moment it is transcribed, so a student who is upset — or worried about getting into trouble — never has to press Send. Their wellbeing comes before the exercise." Click **Reset** to show it unlocks.
 
 ### 2:55 – 3:00 · Close

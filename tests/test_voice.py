@@ -2,6 +2,7 @@
 
 import asyncio
 import base64
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -12,8 +13,31 @@ from fastapi import HTTPException
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+import llm  # noqa: E402
 import main  # noqa: E402
 import voice  # noqa: E402
+
+
+class ModelSelectionTests(unittest.TestCase):
+    """By default only the primary model is tried (twice); a fallback model is opt-in."""
+
+    def test_default_primary_is_retried_without_a_second_model(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(llm._model_candidates(), [llm.DEFAULT_MODEL])
+            self.assertEqual(voice._stt_models(), [llm.DEFAULT_MODEL])
+        with patch.dict(os.environ, {"GEMINI_MODEL": "primary"}, clear=True):
+            self.assertEqual(llm._model_candidates(), ["primary"])
+            self.assertEqual(voice._stt_models(), ["primary"])  # STT follows GEMINI_MODEL by default
+
+    def test_optional_fallback_model_is_used_when_configured(self):
+        env = {
+            "GEMINI_MODEL": "primary",
+            "GEMINI_STT_MODEL": "stt-primary",
+            "GEMINI_FALLBACK_MODEL": "backup",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(llm._model_candidates(), ["primary", "backup"])
+            self.assertEqual(voice._stt_models(), ["stt-primary", "backup"])
 
 
 class FakeStream:

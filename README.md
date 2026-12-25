@@ -40,11 +40,11 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
 | `GEMINI_API_KEY` | Yes | - | Read by the `google-genai` client |
-| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Primary model for role-play and feedback |
-| `GEMINI_FALLBACK_MODEL` | No | `gemini-3.5-flash-lite` | Second model tried if the primary fails |
+| `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Primary model for role-play and feedback (retried on failure) |
+| `GEMINI_FALLBACK_MODEL` | No | unset | Optional second model tried if the primary still fails after retries; when unset, only the primary is retried |
 | `GEMINI_STT_MODEL` | No | same as `GEMINI_MODEL` | Model used to transcribe mic clips |
-| `PRICE_INPUT_PER_M` | No | `0.30` | USD per 1M input tokens, used only for cost estimate |
-| `PRICE_OUTPUT_PER_M` | No | `2.50` | USD per 1M output tokens, used only for cost estimate |
+| `PRICE_INPUT_PER_M` | No | `0.30` | Estimated USD per 1M input tokens, used only for the rough cost estimate (assumption, not checked against current Google pricing) |
+| `PRICE_OUTPUT_PER_M` | No | `2.50` | Estimated USD per 1M output tokens, used only for the rough cost estimate (assumption, not checked against current Google pricing) |
 
 ## How it maps to the brief
 
@@ -53,7 +53,7 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 | Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip --> `POST /api/transcribe` (Gemini audio) --> transcript in the text box for editing or **Redo** before Send; replies --> `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) --> complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
 | Stay in character, remember earlier turns | `build_system_prompt` + history window in `llm.py`; prompt rules for memory, names, and never inventing promises |
 | Rushed/forceful vs patient/respectful | LLM classifies tone (`gentle`, `neutral`, `rushed`, `forceful`); fixed trust/anxiety deltas in `main.py`; prompt makes Margaret's behaviour match |
-| Step out of character on student distress | `"high"` distress discards Margaret's reply and locks the session with a trainer referral; `"mild"` gives a check-in; keyword backup runs before the model call, and a voice-captured distress phrase is auto-sent so it can never sit unsent in the text box |
+| Step out of character on student distress | `"high"` distress discards Margaret's reply and locks the session with a trainer referral and an emergency-services line; `"mild"` gives a check-in. A keyword backup (overwhelm, panic, feeling unsafe, and self-harm phrases such as "kill myself", "want to die", "hurt myself", "end my life") runs before the model call, so distress is caught even if the API is down. A voice-captured distress phrase is auto-sent so it can never sit unsent in the text box. The list cannot catch every wording |
 | End with feedback on communication, consent and dignity | `POST /api/feedback` --> coach prompt returns `SessionFeedback`; shown in-page; deterministic fallback if the API is down |
 | No real student/resident data | All fictional; no accounts; in-memory per-browser sessions that expire after 2 hours. A short audio clip is sent to Gemini for transcription and reply text is sent to the edge-tts service for speech; nothing is written to disk. If replies fall back to browser speech, that speech stays on the device. |
 
@@ -93,7 +93,7 @@ No network or API key needed:
 .\venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-28 tests covering tone deltas, score clamping, history windowing, trust unlock and one-way disclosure, high/mild/keyword distress handling (including curly-apostrophe transcripts), fallback coherence, per-session isolation, feedback gating and usage accounting, session restore after a page refresh, `last_tone` restore across refresh/pause/feedback/reset, strict STT settings with retry behaviour, fixed-voice MP3 synthesis, and the `/api/speak` endpoint (base64 clip, legacy `voice` field ignored, blank text, 503 on failure).
+33 tests covering tone deltas, score clamping, history windowing, trust unlock and one-way disclosure, high/mild/keyword distress handling (including curly-apostrophe transcripts, the self-harm phrases, the emergency-services line, and that the frontend phrase list matches the backend), fallback coherence, per-session isolation, feedback gating and usage accounting, session restore after a page refresh, `last_tone` restore across refresh/pause/feedback/reset, default retry-only model selection (optional fallback model), strict STT settings with retry behaviour, fixed-voice MP3 synthesis, and the `/api/speak` endpoint (base64 clip, legacy `voice` field ignored, blank text, 503 on failure).
 
 ## Project structure
 
