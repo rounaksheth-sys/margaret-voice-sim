@@ -10,7 +10,7 @@ A voice-first training simulation for care students. The student speaks with **M
 
 Voice has a single path, with no settings to pick:
 
-- **Input:** the mic records a short clip and the server transcribes it with Gemini audio input (strict verbatim prompt, temperature 0). The transcript lands in the text box so the student can fix slips, press **↺ Redo**, or edit before **Send** — except a voice-captured distress phrase ("I feel unsafe", "I can't do this anymore"…), which is sent straight away so the safeguard cannot be delayed (or withheld out of worry about being judged) by having to press Send.
+- **Input:** the mic records a short clip and the server transcribes it with Gemini audio input (strict verbatim prompt, temperature 0). The transcript lands in the text box so the student can fix slips, press **↺ Redo**, or edit before **Send** -- except a voice-captured distress phrase ("I feel unsafe", "I can't do this anymore"…), which is sent straight away so the safeguard cannot be delayed (or withheld out of worry about being judged) by having to press Send.
 - **Output:** Margaret replies in one fixed natural British female voice (`en-GB-SoniaNeural` via edge-tts). The reply is revealed *voice-first*: a three-dot typing bubble shows while the complete MP3 clip is prepared, then the caption and her voice start together. If the neural voice is unreachable, replies fall back automatically to the browser's built-in speech synthesis; if transcription is unavailable, the status line asks the student to type.
 - **Privacy:** audio clips are sent to the server/Gemini for transcription and are not stored; reply text is sent to the edge-tts service for speech. Nothing is written to disk.
 
@@ -31,7 +31,7 @@ Copy-Item .env.example .env
 
 On Windows cmd, use `venv\Scripts\python -m uvicorn main:app --reload` (or activate the venv first with `venv\Scripts\activate`).
 
-Open <http://127.0.0.1:8000> in Chrome or Edge, allow microphone access, and click **Click to Speak** — speak, pause for ~1.5–2 s, and the transcript appears in the text box so you can edit it, press **↺ Redo** to say it again, or press **Send** — or just type in the text box (useful in quiet rooms or unsupported browsers). Saying a distress phrase out loud (for example "I feel unsafe") pauses the simulation as soon as the words are transcribed, without needing Send.
+Open <http://127.0.0.1:8000> in Chrome or Edge, allow microphone access, and click **Click to Speak** -- speak, pause for ~1.5–2 s, and the transcript appears in the text box so you can edit it, press **↺ Redo** to say it again, or press **Send** -- or just type in the text box (useful in quiet rooms or unsupported browsers). Saying a distress phrase out loud (for example "I feel unsafe") pauses the simulation as soon as the words are transcribed, without needing Send.
 
 ### Environment variables
 
@@ -39,7 +39,7 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 
 | Variable | Required | Default | Purpose |
 | --- | --- | --- | --- |
-| `GEMINI_API_KEY` | Yes | — | Read by the `google-genai` client |
+| `GEMINI_API_KEY` | Yes | - | Read by the `google-genai` client |
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Primary model for role-play and feedback |
 | `GEMINI_FALLBACK_MODEL` | No | `gemini-3.5-flash-lite` | Second model tried if the primary fails |
 | `GEMINI_STT_MODEL` | No | same as `GEMINI_MODEL` | Model used to transcribe mic clips |
@@ -50,7 +50,7 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 
 | Requirement | Where it lives |
 | --- | --- |
-| Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip → `POST /api/transcribe` (Gemini audio) → transcript in the text box for editing or **Redo** before Send; replies → `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) → complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
+| Voice input, voice reply | One voice path (`static/app.js`, `voice.py`): mic clip → `POST /api/transcribe` (Gemini audio) → transcript in the text box for editing or **Redo** before Send; replies --> `POST /api/speak` (edge-tts `en-GB-SoniaNeural`) → complete MP3 played from a blob URL, with the reply caption revealed as the voice starts. Voice-captured distress phrases skip review and send immediately. If neural TTS fails, browser speech synthesis takes over; typed input is always available. |
 | Stay in character, remember earlier turns | `build_system_prompt` + history window in `llm.py`; prompt rules for memory, names, and never inventing promises |
 | Rushed/forceful vs patient/respectful | LLM classifies tone (`gentle`, `neutral`, `rushed`, `forceful`); fixed trust/anxiety deltas in `main.py`; prompt makes Margaret's behaviour match |
 | Step out of character on student distress | `"high"` distress discards Margaret's reply and locks the session with a trainer referral; `"mild"` gives a check-in; keyword backup runs before the model call, and a voice-captured distress phrase is auto-sent so it can never sit unsent in the text box |
@@ -62,11 +62,11 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 | Endpoint | Body | Returns |
 | --- | --- | --- |
 | `POST /api/turn` | `{ "text": "..." }` (1–1000 chars) | Margaret's reply, `tone`, `trust`, `anxiety`, `locked`, `disclosed`, `can_end`, `last_tone`, optional `checkin` |
-| `POST /api/feedback` | — | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and estimated cost. Ends the session. |
-| `POST /api/reset` | — | Clears the current browser session, including the tone badge (`last_tone`) |
-| `GET /api/session` | — | Restores this browser's state after a page refresh: messages, meters, `last_tone`, locked/ended flags, last feedback |
+| `POST /api/feedback` | - | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and estimated cost. Ends the session. |
+| `POST /api/reset` | - | Clears the current browser session, including the tone badge (`last_tone`) |
+| `GET /api/session` | - | Restores this browser's state after a page refresh: messages, meters, `last_tone`, locked/ended flags, last feedback |
 | `POST /api/transcribe` | `{ "audio_base64": "...", "mime_type": "audio/webm" }` (≤ 8 MB clip) | `{ "text": "..." }` verbatim transcript via Gemini (strict prompt, temperature 0); 400 on bad format/data, 503 if the service fails |
-| `POST /api/speak` | `{ "text": "..." }` | `{ "audio_base64": "...", "mime_type": "audio/mpeg" }` — one complete MP3 in the fixed voice `en-GB-SoniaNeural`; 400 on blank text, 503 if neural TTS is unavailable (a `voice` field from older clients is ignored) |
+| `POST /api/speak` | `{ "text": "..." }` | `{ "audio_base64": "...", "mime_type": "audio/mpeg" }` - one complete MP3 in the fixed voice `en-GB-SoniaNeural`; 400 on blank text, 503 if neural TTS is unavailable (a `voice` field from older clients is ignored) |
 
 Each browser gets an `HttpOnly` session cookie (`margaret_sid`), so concurrent students never share trust, history, or a distress lock-out.
 
