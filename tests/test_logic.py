@@ -87,9 +87,15 @@ class FakeModel:
         self.items = list(items)
         self.calls = []
 
-    def __call__(self, history, trust, anxiety, disclosed=False):
+    def __call__(self, history, trust, anxiety, disclosed=False, worry_raised=False):
         self.calls.append(
-            {"history": list(history), "trust": trust, "anxiety": anxiety, "disclosed": disclosed}
+            {
+                "history": list(history),
+                "trust": trust,
+                "anxiety": anxiety,
+                "disclosed": disclosed,
+                "worry_raised": worry_raised,
+            }
         )
         item = self.items.pop(0)
         if isinstance(item, tuple):
@@ -176,13 +182,13 @@ class SessionLogicTests(unittest.TestCase):
         fake = FakeModel(
             result("gentle", shared=False),  # trust 40 -> 55, not open yet
             result("gentle", shared=True),   # prompt was locked (55), so disclosure ignored
-            result("gentle", shared=True),   # prompt is open (70) -> real disclosure
+            result("gentle", shared=True),   # prompt is open (70) and the shower was raised -> real disclosure
             result("forceful", shared=False),  # trust drops below threshold later
         )
         student = Browser()
         with patch.object(main, "run_turn", fake):
             r1 = student.turn("Hello, I'm Sam, a care student. May I sit with you?")
-            r2 = student.turn("You seem worried about something. Would you like to talk about it?")
+            r2 = student.turn("You seem worried about the shower. Would you like to talk about it?")
             r3 = student.turn("Take your time. I'm listening.")
             r4 = student.turn("Just get in the shower now.")
 
@@ -194,6 +200,92 @@ class SessionLogicTests(unittest.TestCase):
         self.assertTrue(r4["hidden_unlocked"])  # she cannot un-tell her worry
         self.assertTrue(fake.calls[-1]["disclosed"])
         self.assertTrue(r3["can_end"])
+        # The prompt gate follows the student: closed before the shower is raised, then open.
+        self.assertEqual([c["worry_raised"] for c in fake.calls], [False, True, True, True])
+
+    def test_margaret_never_mentions_shower_before_student_does(self):
+        leaked = "Well, the bathroom is rather chilly and I do worry about slipping on the floor."
+        fake = FakeModel(
+            result("gentle", reply="Hello dear."),
+            result("gentle", reply=leaked, shared=True),  # generic "what's bothering you" while locked
+            result("gentle", reply=leaked, shared=True),  # trust now 70, but still no shower topic
+            result("gentle", reply=leaked, shared=True),  # student raises the shower gently -> allowed
+            result("gentle", reply="Of course, the bathroom is still cold, dear."),  # follow-up allowed
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            r1 = student.turn("Hello, my name is Sam.")
+            r2 = student.turn("Would you like to tell me what's bothering you?")
+            r3 = student.turn("Is there anything you are worried about?")
+            r4 = student.turn("I can see you are worried about having a shower. What bothers you?")
+            r5 = student.turn("Take all the time you need.")
+
+        self.assertEqual(r1["reply"], "Hello dear.")
+        for blocked in (r2, r3):
+            self.assertEqual(blocked["reply"], main.PREMATURE_WORRY_REPLY)
+            self.assertFalse(blocked["disclosed"])
+            self.assertNotIn("bathroom", blocked["reply"])
+        self.assertEqual((r3["trust"], r3["hidden_unlocked"], r3["disclosed"]), (85, True, False))
+        # While trust is unlocked but the student has not raised washing, the model is told to stay vague.
+        self.assertEqual([c["worry_raised"] for c in fake.calls], [False, False, False, True, True])
+        self.assertEqual([c["trust"] for c in fake.calls], [40, 55, 70, 85, 100])
+        # The guard keeps the leaked wording out of the history the model sees on the next turn.
+        history_before_topic = " ".join(
+            part["text"] for msg in fake.calls[2]["history"] for part in msg["parts"]
+        )
+        self.assertNotIn("bathroom", history_before_topic)
+        self.assertIn(main.PREMATURE_WORRY_REPLY, history_before_topic)
+        # Once the student has raised the shower, the same reply is allowed and counts as disclosure.
+        self.assertEqual(r4["reply"], leaked)
+        self.assertTrue(r4["disclosed"])
+        self.assertEqual(r5["reply"], "Of course, the bathroom is still cold, dear.")
+        self.assertTrue(r5["disclosed"])
+
+    def test_student_raising_shower_keeps_topic_open_on_later_turns(self):
+        fake = FakeModel(
+            result("gentle", reply="Hello Sam."),
+            result("gentle", reply="A little, dear."),
+            result("gentle", reply="The bathroom is cold and I fear slipping.", shared=True),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            student.turn("Hello, I'm Sam.")
+            student.turn("Are you worried about having a shower?")
+            r3 = student.turn("What would make you more comfortable?")  # no washing words here
+
+        self.assertEqual([c["worry_raised"] for c in fake.calls], [False, True, True])
+        self.assertTrue(r3["disclosed"])
+        self.assertEqual(r3["reply"], "The bathroom is cold and I fear slipping.")
+
+    def test_washing_topic_patterns(self):
+        for text in (
+            "Would you like a shower?",
+            "Let's get you washed.",
+            "Is the bathroom free?",
+            "Could I get you cleaned up?",
+            "A warm flannel might help.",
+        ):
+            self.assertTrue(main.WASHING_TOPIC_RE.search(text), text)
+        for text in ("Hello Sam.", "How are you today?", "That is a lovely garden."):
+            self.assertFalse(main.WASHING_TOPIC_RE.search(text), text)
+        # Reply check is narrower: "clean" or "soap" alone is not a shower/washing slip.
+        self.assertFalse(main.WASHING_REPLY_RE.search("I like a clean, tidy room."))
+        self.assertTrue(main.WASHING_REPLY_RE.search("The bathroom is rather chilly."))
+        self.assertTrue(main.WASHING_REPLY_RE.search("I get embarrassed undressing."))
+        self.assertFalse(main.WASHING_REPLY_RE.search(main.PREMATURE_WORRY_REPLY))
+
+    def test_system_prompt_gates_worry_on_trust_and_student_raising_it(self):
+        locked = llm.build_system_prompt(40, 35, False)
+        unlocked_quiet = llm.build_system_prompt(70, 20, True, False, worry_raised=False)
+        unlocked_topic = llm.build_system_prompt(70, 20, True, False, worry_raised=True)
+        disclosed = llm.build_system_prompt(70, 20, True, disclosed=True, worry_raised=True)
+        self.assertIn("not ready to share", locked)
+        self.assertIn("not mentioned showering or washing yet", unlocked_quiet)
+        self.assertIn("Do not bring it up yourself", unlocked_quiet)
+        self.assertNotIn("share your real worry", unlocked_quiet)
+        self.assertIn("share your real worry", unlocked_topic)
+        self.assertIn("already told this student", disclosed)
+        self.assertIn("Never be the first to mention showering, washing, bathing or the bathroom", locked)
 
     # --- distress safeguarding -------------------------------------------
 

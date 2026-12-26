@@ -1,5 +1,6 @@
 import base64
 import binascii
+import re
 import threading
 import time
 import uuid
@@ -51,6 +52,19 @@ CHECKIN_MESSAGE = (
 INITIAL_TRUST = 40
 INITIAL_ANXIETY = 35
 UNLOCK_THRESHOLD = 65
+
+# Margaret never brings up washing or the shower herself. These patterns let Python keep that
+# rule even if the model slips: the student's words decide whether the topic is on the table,
+# and Margaret's reply is checked separately so everyday words like "clean" don't trip it.
+WASHING_TOPIC_RE = re.compile(
+    r"\b(bath(?:room|s|e|es|ed|ing)?|shower\w*|wash\w*|clean\w*|hygiene|flannel\w*|sponge\w*|soap\w*|towel\w*)\b",
+    re.IGNORECASE,
+)
+WASHING_REPLY_RE = re.compile(
+    r"\b(bath(?:room|s|e|es|ed|ing)?|shower\w*|wash\w*|hygiene|flannel\w*|undress\w*)\b",
+    re.IGNORECASE,
+)
+PREMATURE_WORRY_REPLY = "Oh, there's nothing for you to worry about, dear. I'm quite all right."
 
 # Prompt history window: recent exchanges are kept for continuity without unbounded token growth.
 MAX_HISTORY_MESSAGES = 32
@@ -165,6 +179,14 @@ def check_distress_backup(text: str) -> bool:
     return any(phrase in lowered for phrase in DISTRESS_BACKUP_PHRASES)
 
 
+def student_raised_washing(state: dict) -> bool:
+    """True once the student has mentioned showering, washing or the bathroom."""
+    return any(
+        entry.get("speaker") == "student" and WASHING_TOPIC_RE.search(entry.get("text", ""))
+        for entry in state["transcript"]
+    )
+
+
 def _pause_for_distress(state: dict, text: str, tone: str) -> dict:
     state["locked"] = True
     if state["stopped_at"] is None:
@@ -189,10 +211,15 @@ def _handle_turn(state: dict, text: str) -> dict:
         return _pause_for_distress(state, text, "neutral")
 
     was_open = state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD
+    topic_raised = student_raised_washing(state) or bool(WASHING_TOPIC_RE.search(text))
     user_msg = {"role": "user", "parts": [{"text": text}]}
     recent_history = state["history"][-MAX_HISTORY_MESSAGES:]
     result, meta = run_turn(
-        recent_history + [user_msg], state["trust"], state["anxiety"], state["disclosed"]
+        recent_history + [user_msg],
+        state["trust"],
+        state["anxiety"],
+        state["disclosed"],
+        worry_raised=topic_raised,
     )
 
     if meta["model"] == "fallback":
@@ -223,6 +250,15 @@ def _handle_turn(state: dict, text: str) -> dict:
             **snapshot(state),
         }
 
+    # The student has not raised washing or the shower yet, so Margaret must not either. If the
+    # model slips, swap in a vague deflection: the turn still scores by tone, but the leaked
+    # reply never reaches the chat (nor the feedback transcript) and cannot count as disclosure.
+    if not topic_raised and WASHING_REPLY_RE.search(result.reply):
+        print(f"[GUARD] reply mentioned washing before the student raised it: {result.reply!r}")
+        result = result.model_copy(
+            update={"reply": PREMATURE_WORRY_REPLY, "shared_worry": False}
+        )
+
     state["turns"] += 1
     state["tone_counts"][result.tone] += 1
     state["last_tone"] = result.tone
@@ -245,8 +281,9 @@ def _handle_turn(state: dict, text: str) -> dict:
     )
     state["score_history"] = state["score_history"][-SCORE_HISTORY_LIMIT:]
 
-    # Once Margaret has actually shared her worry, she does not "un-share" it if trust later drops.
-    if result.shared_worry and was_open:
+    # Once Margaret has actually shared her worry (trust earned, student raised washing gently),
+    # she does not "un-share" it if trust later drops.
+    if result.shared_worry and was_open and topic_raised:
         state["disclosed"] = True
 
     state["history"].extend(

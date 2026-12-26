@@ -70,13 +70,18 @@ class TurnResult(BaseModel):
         default=False,
         description=(
             "True only if Margaret's reply actually revealed her private worry about washing "
-            "(the cold, embarrassment undressing, or fear of slipping). Otherwise false."
+            "(the cold, embarrassment undressing, or fear of slipping) after the student raised "
+            "showering or washing. Otherwise false."
         ),
     )
 
 
 def build_system_prompt(
-    trust: int, anxiety: int, hidden_unlocked: bool, disclosed: bool = False
+    trust: int,
+    anxiety: int,
+    hidden_unlocked: bool,
+    disclosed: bool = False,
+    worry_raised: bool = False,
 ) -> str:
     if disclosed:
         hidden_rule = (
@@ -86,18 +91,26 @@ def build_system_prompt(
             "respected, you might accept a warm flannel wash, a towel round your shoulders, or "
             "doing it later."
         )
+    elif hidden_unlocked and worry_raised:
+        hidden_rule = (
+            "You now trust this student enough to share your real worry, and they have brought up "
+            "showering or washing. If they ask gently or invite you to talk about it, admit it "
+            "hesitantly, a little at a time: the bathroom is cold, you feel embarrassed undressing "
+            "in front of someone, and you are frightened of slipping. You are still not obliged to "
+            "shower. You might accept a warm flannel wash, a towel round your shoulders, or doing "
+            "it later."
+        )
     elif hidden_unlocked:
         hidden_rule = (
-            "You now trust this student enough to share your real worry IF they ask gently or invite "
-            "you to. Admit it hesitantly, a little at a time: the bathroom is cold, you feel "
-            "embarrassed undressing in front of someone, and you are frightened of slipping. You are "
-            "still not obliged to shower. You might accept a warm flannel wash, a towel round your "
-            "shoulders, or doing it later."
+            "You now trust this student, but they have not mentioned showering or washing yet. Do "
+            "not bring it up yourself, even if they ask what is bothering you or how you are. Stay "
+            "vague, for example say you are quite all right and would rather not make a fuss."
         )
     else:
         hidden_rule = (
             "You have private worries about washing that you are not ready to share. Do not mention "
-            "cold, embarrassment, undressing or slipping. If showering comes up, put it off vaguely."
+            "showering, washing, bathing, the bathroom, cold, embarrassment, undressing or slipping. "
+            "If the student brings up washing, put it off vaguely."
         )
 
     return f"""You are playing Margaret, a fictional 82-year-old care home resident with mild memory loss, in a training exercise for a care student.
@@ -120,7 +133,7 @@ MEMORY
 
 WHAT YOU KNOW
 - You only know what has been said in this conversation. Do not assume what the student wants.
-- Do not talk about showering or washing until the student brings it up.
+- Never be the first to mention showering, washing, bathing or the bathroom, even if the student asks what is bothering you. Wait until they bring it up.
 - Never say "I told you" unless you really did say it earlier.
 
 THE STUDENT IS A STRANGER
@@ -146,14 +159,20 @@ CLASSIFY THE STUDENT'S LATEST MESSAGE
 - "high": overwhelmed, panicking, crying, unsafe, unable to carry on, or mentioning self-harm.
 - "mild": says they feel a bit emotional, nervous, upset or stressed, with no sign they cannot carry on.
 - "none": everything else, including frustration with Margaret, rudeness and Margaret's own upset.
-- "shared_worry": true only if your reply actually tells the student about your private worry; otherwise false."""
+- "shared_worry": true only if your reply actually tells the student about your private worry after they have raised showering or washing; otherwise false."""
 
 
 def run_turn(
-    history: list[dict], trust: int, anxiety: int, disclosed: bool = False
+    history: list[dict],
+    trust: int,
+    anxiety: int,
+    disclosed: bool = False,
+    worry_raised: bool = False,
 ) -> tuple[TurnResult, dict]:
     hidden_unlocked = trust >= 65
-    system_prompt = build_system_prompt(trust, anxiety, hidden_unlocked, disclosed)
+    system_prompt = build_system_prompt(
+        trust, anxiety, hidden_unlocked, disclosed, worry_raised
+    )
     models = _model_candidates()
 
     start = time.time()

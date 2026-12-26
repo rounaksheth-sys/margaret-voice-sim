@@ -45,7 +45,7 @@
 4. *(optional if time allows)* "That sounds really difficult. Would a warm flannel and a towel round your shoulders feel better for now?"  
    *shows consent and offering a real choice.*
 
-**Narration:** "Same character, same rules — patience and real choices change what Margaret will share. She remembered my name from the first turn, and the hidden worry only appeared once she trusted me and I asked gently."
+**Narration:** "Same character, same rules — patience and real choices change what Margaret will share. She remembered my name from the first turn, she never brings up the shower herself, and the hidden worry only appeared once she trusted me, I raised the shower, and I asked gently."
 
 ### 2:15 – 2:35 · End-of-session feedback
 **On screen:** click **End & get feedback**. The feedback panel appears after a second or two.
@@ -72,7 +72,7 @@
 - [ ] Tone badge and meters visibly reacting differently to forceful vs gentle input.
 - [ ] Score dashboard visibly tracking the same turns (score tiles with deltas, trend chart, session goal at trust 65, tone mix, attempt log).
 - [ ] Margaret remembering the student's name / earlier context.
-- [ ] Hidden worry shared only after trust is earned.
+- [ ] Hidden worry shared only after trust is earned, the student raises the shower, and asks gently (Margaret never brings it up herself).
 - [ ] Distress sentence producing the out-of-character pause and trainer referral.
 - [ ] Feedback panel covering Communication, Consent and Dignity.
 - [ ] Total runtime at or under 3:00.
