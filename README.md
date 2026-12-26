@@ -140,4 +140,3 @@ margaret-voice-sim/
 ## Documentation
 
 - [`docs/DESIGN_NOTE.md`](docs/DESIGN_NOTE.md) — design choices, limitations, cost per session and next steps (one page).
-- [`docs/DEMO_SCRIPT.md`](docs/DEMO_SCRIPT.md) — shot-by-shot plan and checklist for the 3-minute demo video.
