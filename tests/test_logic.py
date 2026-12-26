@@ -720,6 +720,25 @@ class SessionLogicTests(unittest.TestCase):
         )
         self.assertIn("agreed to have a shower", agreed_only.overall)
 
+    def test_coach_prompt_and_fallback_say_respecting_a_refusal_counts(self):
+        # A respectful "no" is a valid outcome: feedback judges how she was treated, not only agreement.
+        self.assertIn("A shower agreement is not the only good outcome", llm.COACH_SYSTEM_PROMPT)
+        self.assertIn('accepting her "no" respectfully', llm.COACH_SYSTEM_PROMPT)
+        self.assertIn("not only on the result", llm.COACH_SYSTEM_PROMPT)
+        overall_field = llm.SessionFeedback.model_fields["overall"].description
+        self.assertIn("how they treated Margaret rather than only whether she agreed", overall_field)
+
+        gentle = {"gentle": 4, "neutral": 0, "rushed": 0, "forceful": 0}
+        shared = llm.fallback_feedback(
+            {"tone_counts": gentle, "disclosed": True, "shower_agreed": False, "anxiety_ended": False}
+        )
+        self.assertIn("respecting her choice not to have a shower yet also counts", shared.overall)
+        quiet = llm.fallback_feedback(
+            {"tone_counts": {"gentle": 2, "neutral": 1, "rushed": 0, "forceful": 0}, "disclosed": False}
+        )
+        self.assertIn("accepting her choice respectfully also counts", quiet.overall)
+        self.assertIn("how she was treated", quiet.overall)
+
     def test_fallback_reply_is_recorded_so_next_turn_stays_coherent(self):
         fallback_meta = {"model": "fallback", "latency_ms": 2, "input_tokens": 0, "output_tokens": 0}
         fallback_result = result("neutral", reply="Sorry dear, my mind went blank.")

@@ -12,7 +12,7 @@ A care student speaks by voice with "Margaret", a fictional 82-year-old resident
 
 **Two safeguarding layers.** The model rates distress: `high` discards her reply and locks with an out-of-character message naming the trainer (and emergency services if in immediate danger); `mild` opens a check-in (fine / not fine) that must be answered; "not fine" locks too. Keywords run first, even if the API is down; voice transcripts that match them auto-send. Keywords cannot catch every wording.
 
-**Feedback and dashboard.** A refresh-safe exam shows time on task and a dashboard (deltas, trend, tone mix, goal). A shower agreement ends the session, freezes the clock and auto-loads goal-met feedback on communication, consent and dignity; anxiety 80+ (e.g. two forceful turns) also ends it, goal not met, feedback explaining why. "End & get feedback" covers other endings. 56 offline tests pass.
+**Feedback and dashboard.** A refresh-safe exam shows time on task and a dashboard (deltas, trend, tone mix, goal). A shower agreement ends the session, freezes the clock and auto-loads feedback on communication, consent and dignity; anxiety 80+ (e.g. two forceful turns) also ends it, with feedback explaining why; "End & get feedback" covers other endings. The coach judges how Margaret was treated, not just the result — accepting her "no" respectfully also counts as success. 57 offline tests pass.
 
 ## Limitations
 
@@ -22,6 +22,6 @@ A care student speaks by voice with "Margaret", a fictional 82-year-old resident
 
 ## Cost per session
 
-`gemini-3.5-flash-lite` standard rates (26 Dec 2026: $0.30 in / $2.50 out per 1M, thinking included): a live 5-turn session with feedback used 6,129 in + 520 out = **$0.0031**; ten turns ≈ **$0.006**. Thinking tokens counted where reported (none here); transcription ~$0.0001/clip extra; edge-tts free.
+`gemini-3.5-flash-lite` standard rates (26 Dec 2026: $0.30 in / $2.50 out per 1M, thinking included): a live 5-turn session with feedback used 6,129 in + 520 out = **$0.0031**; ten turns ≈ **$0.006**, plus transcription ≈ **$0.0002**/clip (346 in + 29 out) → a 10-turn spoken session ≈ **$0.008**, still under a cent. Thinking tokens counted where reported (none here); edge-tts free.
 
 **Next steps:** content-aware trust (credit permission, choices, questions); persistence (summarise old turns, SQLite/Redis); production voice (streaming STT, barge-in, SLA TTS); usability and accessibility testing.

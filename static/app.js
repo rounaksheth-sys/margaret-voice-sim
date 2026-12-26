@@ -339,7 +339,9 @@ function renderGoal() {
   const unlock = INITIAL_SCORES.unlock;
   let state = "In progress";
   let cls = "";
-  let text = `Reach trust ${unlock}, raise the shower gently and help Margaret feel ready to say yes — without pushing her anxiety to ${INITIAL_SCORES.anxietyLimit}.`;
+  // A respectful "no" is a valid outcome too: the goal text, the ended state and the result chip
+  // all say that the coach judges how Margaret was treated, not just whether she agreed.
+  let text = `Reach trust ${unlock}, raise the shower gently and help her feel ready to say yes — or accept her “no” respectfully — without pushing her anxiety to ${INITIAL_SCORES.anxietyLimit}. Feedback judges how you treated her.`;
   let pct = Math.max(0, Math.min(100, (stats.trust / unlock) * 100));
   if (stats.showerAgreed) {
     state = "Goal met";
@@ -355,6 +357,11 @@ function renderGoal() {
     state = "Paused";
     cls = "paused";
     text = "Session paused for support. Click Reset when you are ready to begin again.";
+  } else if (isEnded) {
+    state = "Ended";
+    cls = "ready";
+    text = "No shower agreement this time. Respecting her “no” also counts — your feedback judges how you treated her.";
+    pct = 100;
   } else if (stats.disclosed) {
     state = "Worry shared";
     cls = "met";
@@ -1452,7 +1459,7 @@ function renderFeedback(data) {
     chip.textContent = "Goal not met — anxiety too high";
     chip.classList.add("over");
   } else {
-    chip.textContent = "Completed";
+    chip.textContent = "Completed — respect counts";
   }
   head.append(headText, chip);
   feedbackPanel.appendChild(head);
@@ -1576,6 +1583,7 @@ async function requestFeedback({ automatic = false } = {}) {
     isEnded = true;
     feedbackLoaded = true;
     renderFeedback(data);
+    renderGoal(); // an ending without a shower agreement shows the "respect counts" goal state
     setExamStatus("complete");
     statusEl.textContent =
       data.summary && data.summary.shower_agreed
@@ -1681,6 +1689,7 @@ async function restoreSession() {
 
     if (data.ended) {
       isEnded = true;
+      renderGoal();
       setExamStatus("complete");
       if (data.feedback) {
         renderFeedback(data.feedback);
