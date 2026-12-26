@@ -143,7 +143,9 @@ class SpeechEndpointTests(unittest.TestCase):
 class FakeResponse:
     def __init__(self, text):
         self.text = text
-        self.usage_metadata = SimpleNamespace(prompt_token_count=120, candidates_token_count=6)
+        self.usage_metadata = SimpleNamespace(
+            prompt_token_count=120, candidates_token_count=6, thoughts_token_count=4
+        )
 
 
 class FakeModels:
@@ -175,6 +177,8 @@ class TranscriptionTests(unittest.TestCase):
 
         self.assertEqual(text, "Are you sure?")
         self.assertEqual(meta["model"], "stt-model")
+        self.assertEqual(meta["input_tokens"], 120)
+        self.assertEqual(meta["output_tokens"], 10)  # 6 answer tokens + 4 thinking tokens
         call = client.models.calls[0]
         config = call["config"]
         self.assertEqual(config.temperature, 0.0)

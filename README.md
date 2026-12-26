@@ -43,8 +43,8 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 | `GEMINI_MODEL` | No | `gemini-3.5-flash-lite` | Primary model for role-play and feedback (retried on failure) |
 | `GEMINI_FALLBACK_MODEL` | No | unset | Optional second model tried if the primary still fails after retries; when unset, only the primary is retried |
 | `GEMINI_STT_MODEL` | No | same as `GEMINI_MODEL` | Model used to transcribe mic clips |
-| `PRICE_INPUT_PER_M` | No | `0.30` | Estimated USD per 1M input tokens, used only for the rough cost estimate (assumption, not checked against current Google pricing) |
-| `PRICE_OUTPUT_PER_M` | No | `2.50` | Estimated USD per 1M output tokens, used only for the rough cost estimate (assumption, not checked against current Google pricing) |
+| `PRICE_INPUT_PER_M` | No | `0.30` | USD per 1M input tokens for the rough cost estimate; default is Google's published Standard-tier rate for `gemini-3.5-flash-lite` (checked 26 Dec 2026) |
+| `PRICE_OUTPUT_PER_M` | No | `2.50` | USD per 1M output tokens (including thinking tokens) for the rough cost estimate; same source and date as above |
 
 ## How it maps to the brief
 

@@ -89,7 +89,8 @@ def transcribe_audio(audio_bytes: bytes, mime_type: str) -> tuple[str, dict]:
                     "model": model,
                     "latency_ms": round((time.time() - start) * 1000),
                     "input_tokens": getattr(usage, "prompt_token_count", 0) or 0,
-                    "output_tokens": getattr(usage, "candidates_token_count", 0) or 0,
+                    "output_tokens": (getattr(usage, "candidates_token_count", 0) or 0)
+                    + (getattr(usage, "thoughts_token_count", 0) or 0),
                 }
                 print(
                     f"[STT] model={model} chars={len(text)} in={meta['input_tokens']} "

@@ -42,7 +42,12 @@ def _usage_meta(model: str, start: float, response) -> dict:
 
 
 def estimate_cost_usd(input_tokens: int, output_tokens: int) -> float:
-    """Rough per-session cost. Set PRICE_INPUT_PER_M / PRICE_OUTPUT_PER_M to your model's rates."""
+    """Rough per-session cost estimate for role-play and feedback tokens.
+
+    Defaults match Google's published Standard-tier list rates for gemini-3.5-flash-lite
+    (checked 26 Dec 2026: $0.30 input / $2.50 output per 1M tokens). Override with
+    PRICE_INPUT_PER_M / PRICE_OUTPUT_PER_M if rates change or a different model is used.
+    """
     in_rate = float(os.environ.get("PRICE_INPUT_PER_M", "0.30"))
     out_rate = float(os.environ.get("PRICE_OUTPUT_PER_M", "2.50"))
     return round((input_tokens * in_rate + output_tokens * out_rate) / 1_000_000, 6)
