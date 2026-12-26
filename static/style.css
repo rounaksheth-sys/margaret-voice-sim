@@ -689,6 +689,11 @@ button.secondary:hover:not(:disabled) {
   color: var(--green-700);
   border-color: #b7e4c7;
 }
+.result-head .chip.over {
+  background: #fdecec;
+  color: var(--red-700);
+  border-color: #f5b5b5;
+}
 
 .feedback h2 {
   margin: 0;
@@ -972,6 +977,7 @@ button.secondary:hover:not(:disabled) {
 .goal-state.met { background: #e6f7ec; color: var(--green-700); }
 .goal-state.ready { background: #e8f1ff; color: var(--blue-700); }
 .goal-state.paused { background: #fdecec; color: var(--red-700); }
+.goal-state.over { background: #fdecec; color: var(--red-700); }
 
 .goal-text {
   margin: 4px 0 6px;
@@ -1068,6 +1074,19 @@ button.secondary:hover:not(:disabled) {
   font-size: 9px;
   font-weight: 700;
   fill: #2563eb;
+  font-family: inherit;
+}
+
+.chart-limit {
+  stroke: #f08a8a;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+
+.chart-limit-label {
+  font-size: 9px;
+  font-weight: 700;
+  fill: #b42318;
   font-family: inherit;
 }
 

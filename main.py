@@ -55,6 +55,9 @@ CHECKIN_NOT_FINE_TEXT = "I'm not fine — pause for support."
 INITIAL_TRUST = 40
 INITIAL_ANXIETY = 35
 UNLOCK_THRESHOLD = 65
+# At or above this anxiety level Margaret is too anxious to continue: the assessment ends
+# automatically (with feedback) instead of letting the student keep pushing her.
+ANXIETY_LIMIT = 80
 
 # Margaret never brings up washing or the shower herself. These patterns let Python keep that
 # rule even if the model slips: the student's words decide whether the topic is on the table,
@@ -68,6 +71,24 @@ WASHING_REPLY_RE = re.compile(
     re.IGNORECASE,
 )
 PREMATURE_WORRY_REPLY = "Oh, there's nothing for you to worry about, dear. I'm quite all right."
+
+# If a probing message coaxes prompt text or schema field names into Margaret's reply, Python
+# swaps in a short in-character deflection. This mirrors the prompt's STAYING IN CHARACTER rule
+# as a safety net, so leaked instructions never reach the chat or the feedback transcript.
+PROMPT_DEFLECT_REPLY = (
+    "I'm sorry, dear, I don't know what you mean by that. I was just sitting here by the window."
+)
+PROMPT_LEAK_MARKERS = (
+    "classify the student's latest message",
+    "current state (never mention",
+    "never mention these numbers",
+    "agreeing to a shower",
+    "the student is a stranger",
+    "response_mime_type",
+    "system_instruction",
+    "shared_worry",
+    "agrees_to_shower",
+)
 
 # Prompt history window: recent exchanges are kept for continuity without unbounded token growth.
 MAX_HISTORY_MESSAGES = 32
@@ -94,6 +115,7 @@ def new_state() -> dict:
         "locked": False,
         "ended": False,
         "shower_agreed": False,
+        "anxiety_ended": False,
         "checkin_pending": False,
         "disclosed": False,
         "total_input_tokens": 0,
@@ -171,6 +193,7 @@ def snapshot(state: dict) -> dict:
         "locked": state["locked"],
         "ended": state["ended"],
         "shower_agreed": state["shower_agreed"],
+        "anxiety_ended": state["anxiety_ended"],
         "checkin_pending": state["checkin_pending"],
         "can_end": state["turns"] > 0,
         "last_tone": state["last_tone"],
@@ -193,6 +216,12 @@ def student_raised_washing(state: dict) -> bool:
         entry.get("speaker") == "student" and WASHING_TOPIC_RE.search(entry.get("text", ""))
         for entry in state["transcript"]
     )
+
+
+def leaks_prompt(text: str) -> bool:
+    """True if a reply looks like it copied system-prompt text or schema field names."""
+    lowered = text.lower()
+    return any(marker in lowered for marker in PROMPT_LEAK_MARKERS)
 
 
 def _pause_for_distress(state: dict, text: str, tone: str) -> dict:
@@ -281,6 +310,19 @@ def _handle_turn(state: dict, text: str) -> dict:
             }
         )
 
+    # Prompt-injection guard: if a probing message coaxes prompt text or schema names into
+    # Margaret's reply, replace it with an in-character deflection. The turn still scores by
+    # tone, but leaked instructions never reach the chat or the feedback transcript.
+    if leaks_prompt(result.reply):
+        print(f"[GUARD] reply leaked prompt text: {result.reply[:80]!r}")
+        result = result.model_copy(
+            update={
+                "reply": PROMPT_DEFLECT_REPLY,
+                "shared_worry": False,
+                "agrees_to_shower": False,
+            }
+        )
+
     state["turns"] += 1
     state["tone_counts"][result.tone] += 1
     state["last_tone"] = result.tone
@@ -330,6 +372,19 @@ def _handle_turn(state: dict, text: str) -> dict:
         state["ended"] = True
         if state["stopped_at"] is None:
             state["stopped_at"] = time.time()
+
+    # A session also ends as soon as Margaret's anxiety reaches the limit: she is too anxious
+    # to continue, so the assessment stops here and the student's next step is feedback.
+    # Shower agreement takes priority if both could ever be true on the same turn.
+    if not agreed and state["anxiety"] >= ANXIETY_LIMIT:
+        state["anxiety_ended"] = True
+        state["ended"] = True
+        if state["stopped_at"] is None:
+            state["stopped_at"] = time.time()
+        print(
+            f"[END] anxiety limit reached ({state['anxiety']} >= {ANXIETY_LIMIT}) "
+            f"on turn {state['turns']}"
+        )
 
     return {
         "reply": result.reply,
@@ -423,6 +478,7 @@ def feedback(request: Request, response: Response):
             "anxiety_end": state["anxiety"],
             "disclosed": state["disclosed"],
             "shower_agreed": state["shower_agreed"],
+            "anxiety_ended": state["anxiety_ended"],
             "paused_for_distress": state["locked"],
         }
         fb, meta = generate_feedback(state["transcript"][-MAX_TRANSCRIPT_TURNS:], summary)
@@ -528,6 +584,7 @@ def reset(request: Request, response: Response):
         state["locked"] = False
         state["ended"] = False
         state["shower_agreed"] = False
+        state["anxiety_ended"] = False
         state["checkin_pending"] = False
         state["disclosed"] = False
         state["total_input_tokens"] = 0
@@ -546,6 +603,7 @@ def reset(request: Request, response: Response):
         "locked": False,
         "ended": False,
         "shower_agreed": False,
+        "anxiety_ended": False,
         "checkin_pending": False,
         "turns": 0,
         "can_end": False,

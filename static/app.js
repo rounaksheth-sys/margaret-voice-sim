@@ -69,12 +69,32 @@ let isEndingFeedback = false;
 let hasTurns = false;
 let checkinPending = false; // a mild-distress check-in is waiting for "I'm fine" / "I'm not fine"
 let showerWon = false; // Margaret agreed to a shower, so the session ended on its own
+let anxietyEnded = false; // Margaret's anxiety reached the limit, so the session ended on its own
 let feedbackLoaded = false;
+
+// Backstops in case the server or network stalls. The server caps each Gemini call at
+// GEMINI_TIMEOUT_SECONDS (15 s) and makes two attempts, so a turn normally finishes well inside
+// this window; if nothing comes back, the UI unlocks instead of sitting on "thinking" forever.
+const TURN_TIMEOUT_MS = 70000; // covers two models x two 15 s attempts if a fallback model is set
+const FEEDBACK_TIMEOUT_MS = 70000;
+const SHORT_TIMEOUT_MS = 20000;
+const SPEECH_TIMEOUT_MS = 30000; // server waits 25 s for neural TTS, then 503 triggers browser voice
+
+async function fetchWithTimeout(url, options = {}, timeoutMs = SHORT_TIMEOUT_MS) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 // score dashboard (kept in sync with the server via snapshot fields)
 const TONE_ORDER = ["gentle", "neutral", "rushed", "forceful"];
 const TONE_LABELS = { gentle: "Gentle", neutral: "Neutral", rushed: "Rushed", forceful: "Forceful" };
-const INITIAL_SCORES = { trust: 40, anxiety: 35, unlock: 65 };
+// Keep unlock and anxietyLimit in sync with UNLOCK_THRESHOLD and ANXIETY_LIMIT in main.py.
+const INITIAL_SCORES = { trust: 40, anxiety: 35, unlock: 65, anxietyLimit: 80 };
 const ZERO_TONES = { gentle: 0, neutral: 0, rushed: 0, forceful: 0 };
 
 function freshStats() {
@@ -88,6 +108,7 @@ function freshStats() {
     hiddenUnlocked: false,
     locked: false,
     showerAgreed: false,
+    anxietyEnded: false,
     lastTone: null,
   };
 }
@@ -304,6 +325,7 @@ function applySessionStats(data) {
   if (typeof data.hidden_unlocked === "boolean") stats.hiddenUnlocked = data.hidden_unlocked;
   if (typeof data.locked === "boolean") stats.locked = data.locked;
   if (typeof data.shower_agreed === "boolean") stats.showerAgreed = data.shower_agreed;
+  if (typeof data.anxiety_ended === "boolean") stats.anxietyEnded = data.anxiety_ended;
   if ("last_tone" in data) stats.lastTone = data.last_tone || null;
   renderDashboard();
 }
@@ -317,12 +339,17 @@ function renderGoal() {
   const unlock = INITIAL_SCORES.unlock;
   let state = "In progress";
   let cls = "";
-  let text = `Reach trust ${unlock}, raise the shower gently and help Margaret feel ready to say yes.`;
+  let text = `Reach trust ${unlock}, raise the shower gently and help Margaret feel ready to say yes — without pushing her anxiety to ${INITIAL_SCORES.anxietyLimit}.`;
   let pct = Math.max(0, Math.min(100, (stats.trust / unlock) * 100));
   if (stats.showerAgreed) {
     state = "Goal met";
     cls = "met";
     text = "Margaret agreed to have a shower. The assessment has ended — your feedback is below.";
+    pct = 100;
+  } else if (stats.anxietyEnded) {
+    state = "Ended";
+    cls = "over";
+    text = "Margaret became too anxious to continue. The assessment has ended — your feedback is below.";
     pct = 100;
   } else if (stats.locked) {
     state = "Paused";
@@ -394,6 +421,28 @@ function renderTrendChart() {
   const unlockLabel = svgEl("text", { class: "chart-threshold-label", x: padL + 4, y: unlockY - 3, "text-anchor": "start" });
   unlockLabel.textContent = `unlock ${INITIAL_SCORES.unlock}`;
   svg.appendChild(unlockLabel);
+
+  // Anxiety limit guide (at or above this the session ends automatically).
+  const limitY = y(INITIAL_SCORES.anxietyLimit);
+  svg.appendChild(
+    svgEl("line", {
+      class: "chart-limit",
+      x1: padL,
+      y1: limitY,
+      x2: W - padR,
+      y2: limitY,
+    })
+  );
+  // Anchor the limit label to the left (like the unlock label): the anxiety line usually ends
+  // high on the right, so the top-right corner is the one place it would collide.
+  const limitLabel = svgEl("text", {
+    class: "chart-limit-label",
+    x: padL + 4,
+    y: limitY - 3,
+    "text-anchor": "start",
+  });
+  limitLabel.textContent = `limit ${INITIAL_SCORES.anxietyLimit}`;
+  svg.appendChild(limitLabel);
 
   [
     ["trust", "chart-line trust"],
@@ -524,7 +573,7 @@ function syncControls() {
     isSending ||
     isEndingFeedback ||
     busyListening ||
-    (isEnded && (feedbackLoaded || !showerWon));
+    (isEnded && (feedbackLoaded || !(showerWon || anxietyEnded)));
 }
 
 function setCheckinPending(pending) {
@@ -839,11 +888,15 @@ async function speakNeural(text, onStart) {
   const token = speechToken;
   let objectUrl = null;
   try {
-    const res = await fetch("/api/speak", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text }),
-    });
+    const res = await fetchWithTimeout(
+      "/api/speak",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      },
+      SPEECH_TIMEOUT_MS
+    );
     if (token !== speechToken) return;
     if (!res.ok) throw new Error(`Neural voice failed (${res.status})`);
     const data = await res.json();
@@ -1088,11 +1141,15 @@ async function transcribeBlob(blob, mimeType) {
   try {
     const audioBase64 = await blobToBase64(blob);
     if (epoch !== sessionEpoch) return;
-    const res = await fetch("/api/transcribe", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ audio_base64: audioBase64, mime_type: mimeType || "audio/webm" }),
-    });
+    const res = await fetchWithTimeout(
+      "/api/transcribe",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ audio_base64: audioBase64, mime_type: mimeType || "audio/webm" }),
+      },
+      TURN_TIMEOUT_MS
+    );
     if (epoch !== sessionEpoch) return;
     if (!res.ok) throw new Error(`Transcription failed (${res.status})`);
     const data = await res.json();
@@ -1167,14 +1224,23 @@ async function sendTurn(text) {
   syncControls();
 
   try {
-    const res = await fetch("/api/turn", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ text: cleaned }),
-    });
+    const res = await fetchWithTimeout(
+      "/api/turn",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: cleaned }),
+      },
+      TURN_TIMEOUT_MS
+    );
     if (epoch !== sessionEpoch) return;
     if (!res.ok) {
-      statusEl.textContent = `Server error ${res.status}. Check the terminal.`;
+      // A 409/400 includes a specific detail (for example "This session has ended...").
+      const body = await res.json().catch(() => null);
+      if (epoch !== sessionEpoch) return;
+      const detail = body && body.detail;
+      statusEl.textContent =
+        typeof detail === "string" ? detail : `Server error ${res.status}. Check the terminal.`;
       return;
     }
     const data = await res.json();
@@ -1183,6 +1249,8 @@ async function sendTurn(text) {
     updateMeters(data.trust, data.anxiety, data.locked ? null : data.tone);
     applySessionStats(data);
     const endedByShower = Boolean(data.shower_agreed);
+    const endedByAnxiety = Boolean(data.anxiety_ended);
+    const endedNow = endedByShower || endedByAnxiety;
     setTimer(data.elapsed_seconds, !data.locked && !data.ended);
     setExamStatus(data.locked ? "paused" : data.ended ? "complete" : "progress");
     hasTurns = Boolean(data.can_end);
@@ -1207,13 +1275,17 @@ async function sendTurn(text) {
     restingStatus = data.hidden_unlocked
       ? "Ready (Margaret trusts you enough to open up)"
       : "Ready";
-    if (endedByShower) {
-      // The server has already ended the session. From this moment the exam is complete:
-      // controls lock and the clock is frozen while Margaret's spoken reply still plays.
-      showerWon = true;
+    if (endedNow) {
+      // The server has already ended the session (shower agreed, or anxiety hit the limit).
+      // From this moment the exam is complete: controls lock and the clock is frozen while
+      // Margaret's spoken reply still plays; feedback then loads by itself.
+      showerWon = endedByShower;
+      anxietyEnded = endedByAnxiety;
       isEnded = true;
       restingStatus = "Session complete";
-      statusEl.textContent = "Margaret agreed to have a shower — ending the assessment...";
+      statusEl.textContent = endedByShower
+        ? "Margaret agreed to have a shower — ending the assessment..."
+        : "Margaret is too anxious to continue — ending the assessment...";
       syncControls();
     }
 
@@ -1230,7 +1302,7 @@ async function sendTurn(text) {
       bubble.textContent = replyText;
       chat.scrollTop = chat.scrollHeight;
       isSending = false;
-      if (endedByShower) {
+      if (endedNow) {
         syncControls();
         requestFeedback({ automatic: true });
         return;
@@ -1246,7 +1318,10 @@ async function sendTurn(text) {
   } catch (err) {
     if (epoch !== sessionEpoch) return;
     console.error(err);
-    statusEl.textContent = "Connection error — check that the server is running.";
+    statusEl.textContent =
+      err && err.name === "AbortError"
+        ? "Margaret did not answer in time. Check the connection and try sending again."
+        : "Connection error — check that the server is running.";
   } finally {
     if (epoch === sessionEpoch && !holdSending) {
       isSending = false;
@@ -1266,11 +1341,15 @@ async function answerCheckin(ok) {
   syncControls();
 
   try {
-    const res = await fetch("/api/checkin", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ok }),
-    });
+    const res = await fetchWithTimeout(
+      "/api/checkin",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ok }),
+      },
+      SHORT_TIMEOUT_MS
+    );
     if (epoch !== sessionEpoch) return;
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -1369,6 +1448,9 @@ function renderFeedback(data) {
   } else if (summary.shower_agreed) {
     chip.textContent = "Goal met — shower agreed";
     chip.classList.add("met");
+  } else if (summary.anxiety_ended) {
+    chip.textContent = "Goal not met — anxiety too high";
+    chip.classList.add("over");
   } else {
     chip.textContent = "Completed";
   }
@@ -1456,12 +1538,13 @@ function renderFeedback(data) {
 async function requestFeedback({ automatic = false } = {}) {
   if (isSending || isEndingFeedback || !hasTurns || checkinPending) return;
   if (feedbackLoaded) return;
-  // Ended sessions only allow a retry of the automatic feedback after a shower agreement.
-  if (!automatic && isEnded && !showerWon) return;
+  // Ended sessions only allow a retry of the automatic feedback after a server-side ending
+  // (shower agreed or anxiety limit reached).
+  if (!automatic && isEnded && !showerWon && !anxietyEnded) return;
   const epoch = sessionEpoch;
   isEndingFeedback = true;
-  // Automatic means Margaret has just agreed to a shower: the voice reply is still
-  // playing, so leave it alone and let the timer stay stopped at its ended value.
+  // Automatic means Margaret's reply just ended the session on the server: her voice reply is
+  // still playing, so leave it alone and let the timer stay stopped at its ended value.
   if (!automatic) stopSpeaking();
   // Time on task stops when the student chooses to end the session.
   const timerWasRunning = !automatic && timerRunning;
@@ -1477,7 +1560,7 @@ async function requestFeedback({ automatic = false } = {}) {
   syncControls();
 
   try {
-    const res = await fetch("/api/feedback", { method: "POST" });
+    const res = await fetchWithTimeout("/api/feedback", { method: "POST" }, FEEDBACK_TIMEOUT_MS);
     if (epoch !== sessionEpoch) return;
     if (!res.ok) {
       const body = await res.json().catch(() => null);
@@ -1494,14 +1577,20 @@ async function requestFeedback({ automatic = false } = {}) {
     feedbackLoaded = true;
     renderFeedback(data);
     setExamStatus("complete");
-    statusEl.textContent = data.summary && data.summary.shower_agreed
-      ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
-      : "Session complete. Review your feedback, then click Reset for a new session.";
+    statusEl.textContent =
+      data.summary && data.summary.shower_agreed
+        ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
+        : data.summary && data.summary.anxiety_ended
+        ? "Margaret became too anxious to continue — session ended. Review your feedback, then click Reset for a new session."
+        : "Session complete. Review your feedback, then click Reset for a new session.";
   } catch (err) {
     if (epoch !== sessionEpoch) return;
     console.error(err);
     resumeTimer();
-    statusEl.textContent = "Connection error — check that the server is running.";
+    statusEl.textContent =
+      err && err.name === "AbortError"
+        ? "Feedback took too long to arrive. Click Get your feedback to try again."
+        : "Connection error — check that the server is running.";
   } finally {
     if (epoch === sessionEpoch) {
       isEndingFeedback = false;
@@ -1547,6 +1636,7 @@ resetBtn.addEventListener("click", async () => {
   hasTurns = false;
   isEnded = false;
   showerWon = false;
+  anxietyEnded = false;
   feedbackLoaded = false;
   setCheckinPending(false);
   restingStatus = "Ready";
@@ -1557,7 +1647,7 @@ resetBtn.addEventListener("click", async () => {
   statusEl.textContent = "Resetting...";
 
   try {
-    const res = await fetch("/api/reset", { method: "POST" });
+    const res = await fetchWithTimeout("/api/reset", { method: "POST" }, SHORT_TIMEOUT_MS);
     statusEl.textContent = res.ok
       ? "Conversation reset."
       : `Reset failed (server error ${res.status}).`;
@@ -1571,7 +1661,7 @@ resetBtn.addEventListener("click", async () => {
 
 async function restoreSession() {
   try {
-    const res = await fetch("/api/session");
+    const res = await fetchWithTimeout("/api/session", {}, SHORT_TIMEOUT_MS);
     if (!res.ok) return;
     const data = await res.json();
 
@@ -1582,6 +1672,8 @@ async function restoreSession() {
     hasTurns = Boolean(data.can_end);
     applySessionStats(data);
     showerWon = Boolean(data.shower_agreed);
+    anxietyEnded = Boolean(data.anxiety_ended);
+    const endedOnTurn = showerWon || anxietyEnded;
     feedbackLoaded = Boolean(data.feedback);
     const elapsed = typeof data.elapsed_seconds === "number" ? data.elapsed_seconds : 0;
     setTimer(elapsed, !data.ended && !data.locked && (elapsed > 0 || data.turns > 0));
@@ -1592,11 +1684,16 @@ async function restoreSession() {
       setExamStatus("complete");
       if (data.feedback) {
         renderFeedback(data.feedback);
-        statusEl.textContent = data.feedback.summary && data.feedback.summary.shower_agreed
-          ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
-          : "Session complete. Review your feedback, then click Reset for a new session.";
-      } else if (showerWon) {
-        statusEl.textContent = "Margaret agreed to have a shower. Preparing your feedback...";
+        statusEl.textContent =
+          data.feedback.summary && data.feedback.summary.shower_agreed
+            ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
+            : data.feedback.summary && data.feedback.summary.anxiety_ended
+            ? "Margaret became too anxious to continue — session ended. Review your feedback, then click Reset for a new session."
+            : "Session complete. Review your feedback, then click Reset for a new session.";
+      } else if (endedOnTurn) {
+        statusEl.textContent = showerWon
+          ? "Margaret agreed to have a shower. Preparing your feedback..."
+          : "Margaret became too anxious to continue. Preparing your feedback...";
         syncControls();
         requestFeedback({ automatic: true });
       } else {

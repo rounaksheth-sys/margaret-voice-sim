@@ -40,6 +40,91 @@ class ModelSelectionTests(unittest.TestCase):
             self.assertEqual(voice._stt_models(), ["stt-primary", "backup"])
 
 
+class ClientTimeoutTests(unittest.TestCase):
+    """The Gemini client must bound each request and leave retries to our own loops.
+
+    google-genai has no default HTTP timeout and retries 5 times by default, so a stalled call
+    could leave the page on "Margaret is thinking..." for minutes (regression test).
+    """
+
+    def _capture_client_kwargs(self, env):
+        captured = {}
+
+        class FakeGenaiClient:
+            def __init__(self, **kwargs):
+                captured.update(kwargs)
+
+        with (
+            patch.object(llm, "_client", None),
+            patch.object(llm.genai, "Client", FakeGenaiClient),
+            patch.dict(os.environ, env, clear=True),
+        ):
+            llm._get_client()
+        return captured
+
+    def test_default_client_has_bounded_timeout_and_sdk_retries_disabled(self):
+        captured = self._capture_client_kwargs({})
+        opts = captured["http_options"]
+        self.assertEqual(opts.timeout, 15000)
+        self.assertEqual(opts.retry_options.attempts, 1)
+
+    def test_timeout_is_configurable_and_invalid_values_fall_back(self):
+        opts = self._capture_client_kwargs({"GEMINI_TIMEOUT_SECONDS": "7.5"})["http_options"]
+        self.assertEqual(opts.timeout, 7500)
+        opts = self._capture_client_kwargs({"GEMINI_TIMEOUT_SECONDS": "fast"})["http_options"]
+        self.assertEqual(opts.timeout, 15000)
+        opts = self._capture_client_kwargs({"GEMINI_TIMEOUT_SECONDS": "0.1"})["http_options"]
+        self.assertEqual(opts.timeout, 1000)  # clamped to at least 1 second
+
+    def test_run_turn_falls_back_after_two_bounded_attempts(self):
+        class TimeoutClient:
+            def __init__(self):
+                self.calls = 0
+                self.models = self
+
+            def generate_content(self, **kwargs):
+                self.calls += 1
+                raise TimeoutError("request timed out")
+
+        client = TimeoutClient()
+        with (
+            patch.object(llm, "_get_client", lambda: client),
+            patch.object(llm.time, "sleep") as sleep,
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            result, meta = llm.run_turn([{"role": "user", "parts": [{"text": "Hello"}]}], 40, 35)
+        self.assertEqual(client.calls, 2)  # two attempts, then the in-character fallback
+        self.assertEqual(meta["model"], "fallback")
+        self.assertEqual(meta["input_tokens"], 0)
+        self.assertIn("my mind went blank", result.reply)
+        self.assertEqual(sleep.call_count, 1)  # no pointless sleep before giving up
+
+    def test_feedback_falls_back_after_two_bounded_attempts(self):
+        class TimeoutClient:
+            def __init__(self):
+                self.calls = 0
+                self.models = self
+
+            def generate_content(self, **kwargs):
+                self.calls += 1
+                raise TimeoutError("request timed out")
+
+        client = TimeoutClient()
+        with (
+            patch.object(llm, "_get_client", lambda: client),
+            patch.object(llm.time, "sleep") as sleep,
+            patch.dict(os.environ, {}, clear=True),
+        ):
+            fb, meta = llm.generate_feedback(
+                [{"speaker": "student", "text": "Hello"}, {"speaker": "margaret", "text": "Hello dear."}],
+                {"tone_counts": {"gentle": 1, "neutral": 0, "rushed": 0, "forceful": 0}, "disclosed": False},
+            )
+        self.assertEqual(client.calls, 2)
+        self.assertEqual(meta["model"], "fallback")
+        self.assertTrue(fb.communication.strip())
+        self.assertEqual(sleep.call_count, 1)
+
+
 class FakeStream:
     """Stands in for edge_tts.Communicate(...).stream()."""
 
