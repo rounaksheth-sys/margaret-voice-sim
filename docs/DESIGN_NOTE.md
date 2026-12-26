@@ -1,6 +1,6 @@
 # Design note — Talk with Margaret
 
-A care student speaks by voice with "Margaret", a fictional 82-year-old resident with mild memory loss who is reluctant to shower. No real data is used.
+Talk with Margaret practises respectful care. Respecting her 'no' counts too: the feedback looks at how you treated her. A care student speaks by voice with a fictional 82-year-old resident with mild memory loss who is reluctant to shower. No real data is used.
 
 ## Design choices
 
@@ -12,7 +12,7 @@ A care student speaks by voice with "Margaret", a fictional 82-year-old resident
 
 **Two safeguarding layers.** The model rates distress: `high` discards her reply and locks with an out-of-character message naming the trainer (and emergency services if in immediate danger); `mild` opens a check-in (fine / not fine) that must be answered; "not fine" locks too. Keywords run first, even if the API is down; voice transcripts that match them auto-send. Keywords cannot catch every wording.
 
-**Feedback and dashboard.** A refresh-safe exam shows time on task and a dashboard (deltas, trend, tone mix, goal). A shower agreement ends the session, freezes the clock and auto-loads feedback on communication, consent and dignity; anxiety 80+ (e.g. two forceful turns) also ends it, with feedback explaining why; "End & get feedback" covers other endings. The coach judges how Margaret was treated, not just the result — accepting her "no" respectfully also counts as success. 57 offline tests pass.
+**Feedback and dashboard.** A refresh-safe exam shows time on task and a dashboard (deltas, trend, tone mix, goal). A shower agreement ends the session, freezes the clock and auto-loads feedback on communication, consent and dignity; anxiety 80+ (e.g. two forceful turns) also ends it, with feedback explaining why; "End & get feedback" covers other endings. 57 offline tests pass.
 
 ## Limitations
 

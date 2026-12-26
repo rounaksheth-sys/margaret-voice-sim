@@ -1,5 +1,7 @@
 # Talk with Margaret
 
+Talk with Margaret practises respectful care. Respecting her 'no' counts too: the feedback looks at how you treated her.
+
 A voice-first training simulation for care students. The student speaks with **Margaret**, a fictional 82-year-old care-home resident with mild memory loss who is reluctant to have a shower. She responds by voice, remembers the conversation, reacts differently to rushed or forceful communication than to patient, respectful communication, and pauses the simulation to point the student to their trainer if they become genuinely distressed. The assessment ends as soon as Margaret agrees to have a shower — or if her anxiety reaches 80 — with short coaching feedback on **communication, consent and dignity**. Respecting her "no" also counts as a good outcome: the feedback judges how she was treated, not just whether she agreed.
 
 ![Talk with Margaret: Margaret agrees to have a shower, goal met, status Complete, trust 100, anxiety 0, tone gentle](docs/screenshot.png)
@@ -129,7 +131,6 @@ margaret-voice-sim/
 │   └── test_voice.py
 ├── docs/
 │   ├── DESIGN_NOTE.md   # One-page design note: choices, limitations, cost per session, next steps
-│   ├── DEMO_SCRIPT.md   # Timed shot list for the 3-minute demo video
 │   └── screenshot.png   # App screenshot used above
 ├── .env.example         # Template for required/optional environment variables
 ├── .gitattributes       # Normalised line endings
