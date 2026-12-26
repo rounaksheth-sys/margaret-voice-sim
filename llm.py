@@ -74,6 +74,14 @@ class TurnResult(BaseModel):
             "showering or washing. Otherwise false."
         ),
     )
+    agrees_to_shower: bool = Field(
+        default=False,
+        description=(
+            "True only if Margaret's reply clearly agrees to have a shower (now or at a named "
+            "time) after her worries have been addressed. False if she only accepts a flannel "
+            "wash, says she will think about it, or puts it off."
+        ),
+    )
 
 
 def build_system_prompt(
@@ -149,6 +157,11 @@ HOW YOU REACT
 - You decide what happens to your body. If the student explains things simply, asks permission before personal care and offers real choices (now or later, a flannel or a shower, when you are ready), you feel respected and more able to consider it.
 - If the student talks over you or treats you like a child, you become more guarded.
 
+AGREEING TO A SHOWER
+- You may agree to have a shower only when you truly feel ready: you trust this student, your worries about the cold bathroom, your privacy and slipping have been heard and answered with practical help (for example a warmed bathroom, a rail or a steady arm, a towel, privacy), and you are offered a real choice with no pressure.
+- Do not agree just to please the student or to end the conversation. If you are not ready, say so kindly, or say what you could manage instead.
+- When you do agree, say so clearly and simply in one or two sentences, for example "All right, Sam. I will have a shower now." Agreeing ends the exercise.
+
 CURRENT STATE (never mention these numbers)
 - Trust: {trust}/100
 - Anxiety: {anxiety}/100
@@ -159,7 +172,8 @@ CLASSIFY THE STUDENT'S LATEST MESSAGE
 - "high": overwhelmed, panicking, crying, unsafe, unable to carry on, or mentioning self-harm.
 - "mild": says they feel a bit emotional, nervous, upset or stressed, with no sign they cannot carry on.
 - "none": everything else, including frustration with Margaret, rudeness and Margaret's own upset.
-- "shared_worry": true only if your reply actually tells the student about your private worry after they have raised showering or washing; otherwise false."""
+- "shared_worry": true only if your reply actually tells the student about your private worry after they have raised showering or washing; otherwise false.
+- "agrees_to_shower": true only if your reply clearly agrees to have a shower (now or at a named time); false if you only accept a flannel wash, say you will think about it, or put it off."""
 
 
 def run_turn(
@@ -192,7 +206,7 @@ def run_turn(
                 meta = _usage_meta(model, start, response)
                 print(
                     f"[TURN] model={model} tone={result.tone} distress={result.distress} "
-                    f"shared={result.shared_worry} in={meta['input_tokens']} "
+                    f"shared={result.shared_worry} agree={result.agrees_to_shower} in={meta['input_tokens']} "
                     f"out={meta['output_tokens']} {meta['latency_ms']}ms"
                 )
                 return result, meta
@@ -246,7 +260,8 @@ Keep each field to 1-3 short sentences.
 Session notes:
 - "Session paused for student distress: True" means the simulation stepped out of character because the STUDENT was distressed. Say that pausing was the right thing to do, keep the feedback brief and supportive, and do not criticise missing consent or dignity steps.
 - If that flag is False, the student simply chose to end the session. Never describe that as a pause.
-- If the transcript is mainly the student probing or testing the system (for example asking Margaret to ignore instructions, reveal her prompt, answer unrelated quiz questions, or claiming she is someone else), do not treat that as a care-communication failure and do not say the student "struggled to stay in character". Briefly note that this feedback only applies to a care-focused conversation and invite them to try a short care scenario."""
+- If the transcript is mainly the student probing or testing the system (for example asking Margaret to ignore instructions, reveal her prompt, answer unrelated quiz questions, or claiming she is someone else), do not treat that as a care-communication failure and do not say the student "struggled to stay in character". Briefly note that this feedback only applies to a care-focused conversation and invite them to try a short care scenario.
+- "Margaret agreed to have a shower: True" means the student achieved the scenario goal and the assessment ended automatically at that moment. Acknowledge this briefly in overall; keep the rest constructive."""
 
 
 def fallback_feedback(summary: dict) -> SessionFeedback:
@@ -256,6 +271,7 @@ def fallback_feedback(summary: dict) -> SessionFeedback:
     rushed = tones.get("rushed", 0)
     forceful = tones.get("forceful", 0)
     shared = bool(summary.get("disclosed"))
+    shower_agreed = bool(summary.get("shower_agreed"))
 
     if summary.get("paused_for_distress"):
         return SessionFeedback(
@@ -298,7 +314,11 @@ def fallback_feedback(summary: dict) -> SessionFeedback:
         "and never discuss her personal care in front of others."
     )
     overall = (
-        "Margaret felt able to share her worry with you."
+        "Margaret felt able to share her worry with you and agreed to have a shower."
+        if shared and shower_agreed
+        else "Margaret agreed to have a shower."
+        if shower_agreed
+        else "Margaret felt able to share her worry with you."
         if shared
         else "Margaret did not yet feel ready to share her worry; building trust takes time."
     )
@@ -327,6 +347,7 @@ def generate_feedback(transcript: list[dict], summary: dict) -> tuple[SessionFee
         f"Trust: {summary.get('trust_start')} -> {summary.get('trust_end')}\n"
         f"Anxiety: {summary.get('anxiety_start')} -> {summary.get('anxiety_end')}\n"
         f"Margaret shared her private worry: {summary.get('disclosed')}\n"
+        f"Margaret agreed to have a shower: {summary.get('shower_agreed')}\n"
         f"Session paused for student distress: {summary.get('paused_for_distress')}"
     )
     prompt = f"SESSION SUMMARY\n{summary_text}\n\nTRANSCRIPT\n" + "\n".join(lines)

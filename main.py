@@ -48,6 +48,9 @@ CHECKIN_MESSAGE = (
     "Stepping out of the role for a moment: are you okay to carry on? Take your time. "
     "If you're not, please stop and speak to your trainer."
 )
+# Transcript lines for the explicit buttons shown with a mild-distress check-in.
+CHECKIN_OK_TEXT = "I'm fine, thanks — I can carry on."
+CHECKIN_NOT_FINE_TEXT = "I'm not fine — pause for support."
 
 INITIAL_TRUST = 40
 INITIAL_ANXIETY = 35
@@ -90,6 +93,8 @@ def new_state() -> dict:
         "anxiety": INITIAL_ANXIETY,
         "locked": False,
         "ended": False,
+        "shower_agreed": False,
+        "checkin_pending": False,
         "disclosed": False,
         "total_input_tokens": 0,
         "total_output_tokens": 0,
@@ -164,6 +169,9 @@ def snapshot(state: dict) -> dict:
         "hidden_unlocked": state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD,
         "disclosed": state["disclosed"],
         "locked": state["locked"],
+        "ended": state["ended"],
+        "shower_agreed": state["shower_agreed"],
+        "checkin_pending": state["checkin_pending"],
         "can_end": state["turns"] > 0,
         "last_tone": state["last_tone"],
         "turns": state["turns"],
@@ -189,10 +197,11 @@ def student_raised_washing(state: dict) -> bool:
 
 def _pause_for_distress(state: dict, text: str, tone: str) -> dict:
     state["locked"] = True
+    state["checkin_pending"] = False
     if state["stopped_at"] is None:
         state["stopped_at"] = time.time()
     state["transcript"].append({"speaker": "student", "text": text})
-    state["transcript"].append({"speaker": "system", "text": DISTRESS_MESSAGE})
+    state["transcript"].append({"speaker": "system", "text": DISTRESS_MESSAGE, "kind": "alert"})
     return {"reply": DISTRESS_MESSAGE, "tone": tone, "distress": True, **snapshot(state)}
 
 
@@ -206,9 +215,15 @@ def _handle_turn(state: dict, text: str) -> dict:
     if state["started_at"] is None:
         state["started_at"] = time.time()
 
-    # Backup keyword check before calling the model
+    # Backup keyword check before calling the model. It runs even during an open check-in so a
+    # self-harm phrase is never parked behind a button.
     if check_distress_backup(text):
         return _pause_for_distress(state, text, "neutral")
+    if state["checkin_pending"]:
+        raise HTTPException(
+            status_code=409,
+            detail="Please answer the wellbeing check-in: choose I'm fine, carry on or I'm not fine.",
+        )
 
     was_open = state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD
     topic_raised = student_raised_washing(state) or bool(WASHING_TOPIC_RE.search(text))
@@ -240,8 +255,11 @@ def _handle_turn(state: dict, text: str) -> dict:
 
     if result.distress == "mild":
         state["last_tone"] = result.tone
+        state["checkin_pending"] = True
         state["transcript"].append({"speaker": "student", "text": text})
-        state["transcript"].append({"speaker": "system", "text": CHECKIN_MESSAGE})
+        state["transcript"].append(
+            {"speaker": "system", "text": CHECKIN_MESSAGE, "kind": "checkin"}
+        )
         return {
             "reply": CHECKIN_MESSAGE,
             "tone": result.tone,
@@ -256,7 +274,11 @@ def _handle_turn(state: dict, text: str) -> dict:
     if not topic_raised and WASHING_REPLY_RE.search(result.reply):
         print(f"[GUARD] reply mentioned washing before the student raised it: {result.reply!r}")
         result = result.model_copy(
-            update={"reply": PREMATURE_WORRY_REPLY, "shared_worry": False}
+            update={
+                "reply": PREMATURE_WORRY_REPLY,
+                "shared_worry": False,
+                "agrees_to_shower": False,
+            }
         )
 
     state["turns"] += 1
@@ -291,6 +313,24 @@ def _handle_turn(state: dict, text: str) -> dict:
     )
     state["transcript"].append({"speaker": "student", "text": text})
     state["transcript"].append({"speaker": "margaret", "text": result.reply})
+
+    # The scenario is complete the moment Margaret agrees to have a shower: the session ends
+    # here and the student's next step is the coaching feedback. The model's flag only counts
+    # once the student has raised washing and Margaret is open (unlocked or already disclosed),
+    # so a quirk of the model cannot end the test before the conversation has earned it.
+    open_now = state["disclosed"] or state["trust"] >= UNLOCK_THRESHOLD
+    agreed = bool(result.agrees_to_shower and topic_raised and open_now)
+    if result.agrees_to_shower and not agreed:
+        print(
+            f"[GUARD] ignored shower agreement (topic_raised={topic_raised}, "
+            f"open={open_now}): {result.reply!r}"
+        )
+    if agreed:
+        state["shower_agreed"] = True
+        state["ended"] = True
+        if state["stopped_at"] is None:
+            state["stopped_at"] = time.time()
+
     return {
         "reply": result.reply,
         "tone": result.tone,
@@ -298,6 +338,55 @@ def _handle_turn(state: dict, text: str) -> dict:
         "checkin": False,
         **snapshot(state),
     }
+
+
+class CheckinRequest(BaseModel):
+    ok: bool
+
+
+@app.post("/api/checkin")
+def checkin(req: CheckinRequest, request: Request, response: Response):
+    """The student's answer to the 'are you okay to carry on?' check-in.
+
+    ok=True closes the check-in and the session carries on; ok=False pauses the simulation
+    with the same out-of-character support message as any other distress pause.
+    """
+    state = _get_session(request, response)
+    with state["lock"]:
+        if state["locked"]:
+            return {
+                "reply": DISTRESS_MESSAGE,
+                "continued": False,
+                "distress": True,
+                **snapshot(state),
+            }
+        if state["ended"]:
+            raise HTTPException(
+                status_code=409, detail="This session has ended. Click Reset to start a new one."
+            )
+        if not state["checkin_pending"]:
+            raise HTTPException(status_code=409, detail="There is no check-in waiting.")
+        state["checkin_pending"] = False
+        if req.ok:
+            state["transcript"].append({"speaker": "student", "text": CHECKIN_OK_TEXT})
+            return {
+                "reply": CHECKIN_OK_TEXT,
+                "continued": True,
+                "distress": False,
+                **snapshot(state),
+            }
+        state["locked"] = True
+        if state["stopped_at"] is None:
+            state["stopped_at"] = time.time()
+        state["transcript"].append({"speaker": "student", "text": CHECKIN_NOT_FINE_TEXT})
+        state["transcript"].append({"speaker": "system", "text": DISTRESS_MESSAGE, "kind": "alert"})
+        return {
+            "reply": DISTRESS_MESSAGE,
+            "student_line": CHECKIN_NOT_FINE_TEXT,
+            "continued": False,
+            "distress": True,
+            **snapshot(state),
+        }
 
 
 @app.post("/api/turn")
@@ -317,7 +406,12 @@ def feedback(request: Request, response: Response):
                 status_code=400,
                 detail="Talk with Margaret for at least one exchange before requesting feedback.",
             )
+        # Feedback is generated once per session; a retry or the automatic request after
+        # Margaret agrees to a shower reuses it instead of paying for a second model call.
+        if state["ended"] and state["last_feedback"] is not None:
+            return state["last_feedback"]
         state["ended"] = True
+        state["checkin_pending"] = False
         if state["stopped_at"] is None:
             state["stopped_at"] = time.time()
         summary = {
@@ -328,6 +422,7 @@ def feedback(request: Request, response: Response):
             "anxiety_start": INITIAL_ANXIETY,
             "anxiety_end": state["anxiety"],
             "disclosed": state["disclosed"],
+            "shower_agreed": state["shower_agreed"],
             "paused_for_distress": state["locked"],
         }
         fb, meta = generate_feedback(state["transcript"][-MAX_TRANSCRIPT_TURNS:], summary)
@@ -358,7 +453,6 @@ def session_state(request: Request, response: Response):
     with state["lock"]:
         return {
             **snapshot(state),
-            "ended": state["ended"],
             "messages": [dict(m) for m in state["transcript"]],
             "feedback": state["last_feedback"],
         }
@@ -433,6 +527,8 @@ def reset(request: Request, response: Response):
         state["anxiety"] = INITIAL_ANXIETY
         state["locked"] = False
         state["ended"] = False
+        state["shower_agreed"] = False
+        state["checkin_pending"] = False
         state["disclosed"] = False
         state["total_input_tokens"] = 0
         state["total_output_tokens"] = 0
@@ -448,6 +544,9 @@ def reset(request: Request, response: Response):
         "trust": INITIAL_TRUST,
         "anxiety": INITIAL_ANXIETY,
         "locked": False,
+        "ended": False,
+        "shower_agreed": False,
+        "checkin_pending": False,
         "turns": 0,
         "can_end": False,
         "last_tone": None,

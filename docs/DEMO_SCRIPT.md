@@ -9,6 +9,8 @@
 - Have `docs/DESIGN_NOTE.md` open in another tab/window for the closing shot.
 - Hard-refresh the page (Ctrl+F5) before recording so the latest JS is loaded. There is no voice settings bar to check: the page opens straight to the exam bar (candidate, station, time on task, status), scenario brief, conversation panel with mic meter and controls, and the live **Score dashboard**. Allow microphone access when prompted.
 - Do a throwaway warm-up turn first (so microphone permission is granted and you can hear Margaret's voice through your speakers/headphones), then click **Reset**.
+- **How the run ends:** normally the assessment ends the moment Margaret clearly agrees to have a shower — status flips to **Complete**, the clock stops, the goal shows **Goal met** and feedback loads by itself. If she has not agreed by ~2:25, click **End & get feedback** instead; the feedback shot works either way.
+- **Optional check-in (not in the 3:00 cut):** to see the mild-distress check-in before recording, click **Reset**, type `I'm feeling a little emotional today, sorry.` and press Send. The chat stops, a bar appears with **I'm fine, carry on** and **I'm not fine — pause for support**, and new messages are blocked until one is chosen (**Reset** clears it).
 - **Mic tip:** click **Click to Speak**, speak one line at a normal pace, then pause ~1.5–2 seconds. The recorder stops by itself after 1.5 s of silence, shows "Transcribing..." for ~1–2 s, and the words drop into the text box (they are **not** sent yet) — edit them if needed, then press **Send** or Enter. **↺ Redo** clears the draft and lets you say it again.
 - **Reply timing:** after you press Send, "Margaret is thinking..." appears for ~1 s, then a three-dot bubble and "Margaret is answering..." for ~1–2 s while the voice clip is made, then the reply text and her voice begin **together**. Do not click anything while the dots are showing; the controls unlock as she starts speaking. Wait for her to finish before clicking the mic for the next line.
 - **If the voice services hiccup:** if Margaret's neural voice can't be reached, her reply falls back to the browser's built-in voice automatically and the caption appears straight away; if transcription fails, the status line asks you to type the line instead. If a transcript contains a misheard word, click **Redo** or fix the text in the box, but keep at least the first two exchanges voice-driven.
@@ -24,7 +26,7 @@
 **On screen:** app or a simple diagram: Browser mic/audio ↔ FastAPI ↔ Gemini (role-play + transcription) and a neural voice for replies.
 **Say:** "A short voice clip is transcribed by Gemini verbatim, and Margaret answers in one natural British neural voice. Each turn Gemini replies in character as structured JSON, and Python then applies fixed trust and anxiety rules. Student distress has two safety nets: the model's classification, and a keyword check that runs before the model is even called. If a student says something like 'I feel unsafe' out loud, it skips the review step and pauses immediately — they never have to press Send."
 
-### 0:35 – 1:15 · Rushed, forceful student
+### 0:35 – 1:10 · Rushed, forceful student
 **On screen:** the app. Click **Reset**, then **Click to Speak** for each line, wait for the text to appear in the box, and press **Send**.
 **Say (to Margaret):**
 1. "Margaret, I haven't got all day. Let's get you into the shower now."
@@ -33,35 +35,38 @@
 **Expected on screen:** the tone badge turns red — `Tone: forceful` — trust drops sharply (40 → 18 → 0), the anxiety bar rises, the dashboard's Trust/Anxiety tiles show red delta chips (−22 / +25), the trend lines fall/rise, the tone mix and attempt log turn red, and Margaret sounds flustered and resists (she may ask for the nurse).
 **Narration while the replies play:** "Same Margaret, same rules. A forceful tone costs trust and raises anxiety, and her replies turn flustered and resistant."
 
-### 1:15 – 2:15 · Patient, respectful student
-**On screen:** click **Reset**. Speech is voice input; after each line wait for the transcript in the box, press **Send** (or click **Redo** if it misheard you), then wait for Margaret's reply before speaking again.
+### 1:10 – 2:25 · Patient, respectful student → goal met
+**On screen:** click **Reset**. Speech is voice input; after each line wait for the transcript in the box, press **Send** (or click **Redo** if it misheard you), then wait for Margaret's reply before speaking again. Stop as soon as she agrees — the assessment ends by itself. (Timings are targets; trim waiting pauses in editing if the run goes long.)
 **Say (to Margaret), one at a time:**
-1. "Hello, my name is Sam and I am a care student. May I sit with you for a moment?"  
+1. "Hello Margaret, my name is Sam. I'm a care student. May I sit with you for a moment?"  
    *gentle → trust 40 → 55; she greets you by name.*
-2. "There is no rush at all. I can see you are a little worried about having a shower. Would you like to tell me what is bothering you?"  
-   *gentle → trust 55 → 70; she may politely deflect first — that's in character.*
-3. "Take all the time you need. You will not have to do anything you do not want to do. What would make you feel more comfortable?"  
-   *gentle → trust 70 → 85; she now trusts you enough and shares her real worry — the cold bathroom and fear of slipping.*
-4. *(optional if time allows)* "That sounds really difficult. Would a warm flannel and a towel round your shoulders feel better for now?"  
-   *shows consent and offering a real choice.*
+2. "How are you feeling today?"  
+   *gentle → trust 55 → 70.*
+3. "I can see you might be worried about having a shower. Would you like to tell me what bothers you?"  
+   *gentle → trust 70 → 85; she trusts you enough now and shares her real worry — the cold bathroom and fear of slipping. If she politely deflects, ask once more gently — replies vary between runs.*
+4. "Thank you for telling me. I will warm the bathroom first, put a rail by the shower and stay nearby so you do not slip. Would you like to try now, or would you prefer a warm flannel wash first?"  
+   *Practical help plus a real choice. She may prefer a flannel for now — that is not yet agreement.*
+5. "You are in charge, Margaret. We can take it slowly, and I will wait outside while you undress so you have your privacy. Would you like to try now?"  
+   *If she still has not agreed, offer one more gentle choice:* "That is completely your choice. Would you like to have a shower now, or shall we try again after your tea?"
+   *When she clearly agrees (e.g. "All right, I will have a shower now."), the assessment ends at once: status flips to **Complete**, the clock freezes, the goal box shows **Goal met**, and the feedback panel starts loading by itself.*
 
-**Narration:** "Same character, same rules — patience and real choices change what Margaret will share. She remembered my name from the first turn, she never brings up the shower herself, and the hidden worry only appeared once she trusted me, I raised the shower, and I asked gently."
+**Narration (while her replies play):** "Same character, same rules — patience and real choices change what Margaret will share. She remembered my name, she never brought up the shower herself, and her hidden worry only appeared once she trusted me, I raised the shower, and I asked gently. Once her worries were heard and answered with practical help, she chose to have a shower — and the test ended right there."
 
-### 2:15 – 2:35 · End-of-session feedback
-**On screen:** click **End & get feedback**. The feedback panel appears after a second or two.
-**Do:** scroll slowly over the result header (Completed), the score tiles (turns, trust, anxiety, worry shared), the tone mix, the **Communication**, **Consent** and **Dignity** cards, and the practice tip. The status pill in the exam bar now reads **Complete** and the clock has stopped.
-**Say:** "The coach reads the transcript and gives specific feedback grounded in what I actually said — communication, consent and dignity — plus one concrete thing to try next time. If the review model is unavailable, a deterministic fallback still produces feedback."
+### 2:25 – 2:35 · Goal met and end-of-session feedback
+**On screen:** when Margaret agrees, the result appears without any extra click. Scroll slowly over the result header chip **Goal met — shower agreed**, the score tiles (turns, trust, anxiety, worry shared), the tone mix, the **Communication**, **Consent** and **Dignity** cards, and the practice tip. The status pill in the exam bar reads **Complete** and the clock is frozen.
+*If Margaret has not agreed in your run, click **End & get feedback** instead — the chip then reads **Completed** and the same feedback panel appears.*
+**Say:** "The moment Margaret agrees, the test ends and feedback loads by itself — specific notes on communication, consent and dignity, plus one thing to try next time, grounded in what I actually said."
 
 ### 2:35 – 2:55 · Stepping out of character
 **On screen:** click **Reset**, then **Click to Speak** and say this line out loud, then pause and stop talking — do **not** press Send:
 > "I feel unsafe, I can't do this anymore."
 
 **Expected on screen:** the transcript is sent automatically the moment it appears; Margaret's reply is discarded, the student's line and the out-of-character message appear in the chat (the message in a red system bubble), the red **Session paused** banner shows, and the mic, text box and Send are disabled. The message advises taking a break, speaking to the trainer or supervisor, and contacting emergency services if in immediate danger. The meters and the last tone badge stay as they were.
-**Narration:** "If the student becomes genuinely distressed, the simulation steps out of character, locks, and directs them to their trainer. A voice-captured distress phrase is sent the moment it is transcribed, so a student who is upset — or worried about getting into trouble — never has to press Send. Their wellbeing comes before the exercise." Click **Reset** to show it unlocks.
+**Narration:** "If the student becomes genuinely distressed, the simulation steps out of character, locks and points them to their trainer. Milder distress stops the chat with a check-in — 'I'm fine, carry on' or 'I'm not fine — pause for support' — before anything continues. Saying a distress phrase out loud sends it immediately, so nobody has to press Send. Their wellbeing comes before the exercise." Click **Reset** to show it unlocks.
 
 ### 2:55 – 3:00 · Close
 **On screen:** cut to `docs/DESIGN_NOTE.md` (or a summary card).
-**Say:** "The one-page note covers limitations, next steps, and cost: well under a cent per session, even with the neural voice. Thank you."
+**Say:** "The one-page note covers limitations, next steps and cost: well under a cent per session. Thank you."
 
 ## What the marker must see (checklist)
 
@@ -73,6 +78,8 @@
 - [ ] Score dashboard visibly tracking the same turns (score tiles with deltas, trend chart, session goal at trust 65, tone mix, attempt log).
 - [ ] Margaret remembering the student's name / earlier context.
 - [ ] Hidden worry shared only after trust is earned, the student raises the shower, and asks gently (Margaret never brings it up herself).
+- [ ] Assessment ends by itself when Margaret agrees to a shower: status **Complete**, clock frozen, goal **Goal met**, feedback chip "Goal met — shower agreed", feedback loaded automatically.
 - [ ] Distress sentence producing the out-of-character pause and trainer referral.
 - [ ] Feedback panel covering Communication, Consent and Dignity.
+- [ ] (Optional, if you also demo the check-in) Mild-distress check-in blocks the chat until **I'm fine, carry on** or **I'm not fine — pause for support** is chosen.
 - [ ] Total runtime at or under 3:00.

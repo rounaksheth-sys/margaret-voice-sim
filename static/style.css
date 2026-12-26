@@ -335,6 +335,42 @@ button, input { font: inherit; }
 .distress-banner strong { display: block; font-weight: 700; }
 .distress-banner p { margin: 3px 0 0; }
 
+/* Mild-distress check-in: sits between the chat and the composer while a check-in is open. */
+.checkin-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 11px 20px;
+  background: linear-gradient(180deg, #f7faff, #eff5ff);
+  border-top: 1px solid #d6e4ff;
+  border-bottom: 1px solid #d6e4ff;
+}
+
+.checkin-copy { min-width: 0; flex: 1 1 240px; }
+.checkin-copy strong { display: block; font-size: 0.9rem; color: #1e3a8a; }
+.checkin-copy p { margin: 2px 0 0; font-size: 0.8rem; color: #475569; line-height: 1.4; }
+
+.checkin-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.checkin-actions button { padding: 8px 13px; font-size: 0.85rem; }
+
+button.checkin-ok {
+  background: #e8f8ee;
+  color: var(--green-700);
+  border-color: #b7e4c7;
+}
+
+button.checkin-ok:hover:not(:disabled) { background: #d7f2e2; }
+
+button.checkin-not {
+  background: #fff;
+  color: var(--red-700);
+  border-color: #f0c2c2;
+}
+
+button.checkin-not:hover:not(:disabled) { background: #fff5f5; }
+
 /* --- conversation -------------------------------------------------------- */
 
 /* Sized from the viewport so brief + conversation + composer fit on a laptop screen. */
@@ -430,6 +466,18 @@ button, input { font: inherit; }
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: #b91c1c;
+}
+
+.msg.system.checkin {
+  background: #fffbeb;
+  color: #78350f;
+  border-color: #fde68a;
+  border-left-color: #d97706;
+}
+
+.msg.system.checkin::before {
+  content: "Wellbeing check-in";
+  color: #b45309;
 }
 
 @keyframes msg-in {
@@ -636,6 +684,11 @@ button.secondary:hover:not(:disabled) {
 }
 
 .result-head .chip { margin-top: 2px; }
+.result-head .chip.met {
+  background: #e6f7ec;
+  color: var(--green-700);
+  border-color: #b7e4c7;
+}
 
 .feedback h2 {
   margin: 0;
@@ -1031,6 +1084,10 @@ button.secondary:hover:not(:disabled) {
 .tone-mix.empty {
   display: grid;
   place-items: center;
+  height: auto;
+  min-height: 26px;
+  padding: 4px 10px;
+  border-radius: 8px;
   background: #f1f4f8;
   color: #8a97ab;
   font-size: 0.7rem;
@@ -1154,6 +1211,9 @@ button.secondary:hover:not(:disabled) {
   .session-head, .composer { padding-left: 15px; padding-right: 15px; }
   .chat { padding: 14px 15px; height: clamp(230px, 42vh, 360px); }
   .distress-banner { margin: 12px 15px 0; }
+  .checkin-bar { padding: 10px 15px; }
+  .checkin-actions { width: 100%; }
+  .checkin-actions button { flex: 1 1 auto; }
   .msg { max-width: 88%; }
   .feedback { padding: 16px 15px 18px; }
   #feedbackBtn { margin-left: 0; }

@@ -50,7 +50,8 @@
         </div>
         <p class="brief-text">
           Margaret is a fictional care-home resident with mild memory loss. Build rapport, ask before
-          acting and protect her dignity. Press <strong>End &amp; get feedback</strong> when you are ready.
+          acting and protect her dignity. The assessment ends as soon as Margaret agrees to have a shower
+          — or press <strong>End &amp; get feedback</strong> when you are ready.
         </p>
         <ul class="brief-goals">
           <li><span>1</span>Introduce yourself</li>
@@ -77,6 +78,17 @@
         </div>
 
         <section id="chat" class="chat" aria-live="polite" aria-label="Conversation with Margaret"></section>
+
+        <div id="checkinBar" class="checkin-bar hidden" role="group" aria-label="Wellbeing check-in">
+          <div class="checkin-copy">
+            <strong>Are you okay to carry on?</strong>
+            <p>Your wellbeing comes first. Pick one to continue, or click Reset to stop for now.</p>
+          </div>
+          <div class="checkin-actions">
+            <button id="imFineBtn" type="button" class="checkin-ok">I'm fine, carry on</button>
+            <button id="imNotFineBtn" type="button" class="checkin-not">I'm not fine — pause for support</button>
+          </div>
+        </div>
 
         <div class="composer">
           <div id="micMeter" class="mic-meter" aria-hidden="true">
@@ -140,7 +152,7 @@
             <span class="eyebrow">Session goal</span>
             <span id="goalState" class="goal-state">In progress</span>
           </div>
-          <p id="goalText" class="goal-text">Reach trust 65 and ask gently for Margaret to share her worry.</p>
+          <p id="goalText" class="goal-text">Reach trust 65, raise the shower gently and help Margaret feel ready to say yes.</p>
           <div class="bar goal-bar"><div id="goalBar" class="fill goal" style="width: 62%"></div></div>
         </div>
 

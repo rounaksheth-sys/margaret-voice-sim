@@ -14,6 +14,9 @@ const trustBar = document.getElementById("trustBar");
 const anxietyBar = document.getElementById("anxietyBar");
 const toneBadge = document.getElementById("toneBadge");
 const distressBanner = document.getElementById("distressBanner");
+const checkinBar = document.getElementById("checkinBar");
+const imFineBtn = document.getElementById("imFineBtn");
+const imNotFineBtn = document.getElementById("imNotFineBtn");
 const micMeter = document.getElementById("micMeter");
 const micLevelBar = document.getElementById("micLevelBar");
 const micLabel = document.getElementById("micLabel");
@@ -64,6 +67,9 @@ let isLocked = false;
 let isEnded = false;
 let isEndingFeedback = false;
 let hasTurns = false;
+let checkinPending = false; // a mild-distress check-in is waiting for "I'm fine" / "I'm not fine"
+let showerWon = false; // Margaret agreed to a shower, so the session ended on its own
+let feedbackLoaded = false;
 
 // score dashboard (kept in sync with the server via snapshot fields)
 const TONE_ORDER = ["gentle", "neutral", "rushed", "forceful"];
@@ -81,6 +87,7 @@ function freshStats() {
     disclosed: false,
     hiddenUnlocked: false,
     locked: false,
+    showerAgreed: false,
     lastTone: null,
   };
 }
@@ -222,9 +229,9 @@ function setExamStatus(state) {
 
 // --- messages, meters, controls -------------------------------------------
 
-function addMessage(sender, text) {
+function addMessage(sender, text, kind) {
   const div = document.createElement("div");
-  div.className = `msg ${sender}`;
+  div.className = kind ? `msg ${sender} ${kind}` : `msg ${sender}`;
   div.textContent = text;
   chat.appendChild(div);
   chat.scrollTop = chat.scrollHeight;
@@ -296,6 +303,7 @@ function applySessionStats(data) {
   if (typeof data.disclosed === "boolean") stats.disclosed = data.disclosed;
   if (typeof data.hidden_unlocked === "boolean") stats.hiddenUnlocked = data.hidden_unlocked;
   if (typeof data.locked === "boolean") stats.locked = data.locked;
+  if (typeof data.shower_agreed === "boolean") stats.showerAgreed = data.shower_agreed;
   if ("last_tone" in data) stats.lastTone = data.last_tone || null;
   renderDashboard();
 }
@@ -309,16 +317,21 @@ function renderGoal() {
   const unlock = INITIAL_SCORES.unlock;
   let state = "In progress";
   let cls = "";
-  let text = `Reach trust ${unlock} and ask gently for Margaret to share her worry.`;
+  let text = `Reach trust ${unlock}, raise the shower gently and help Margaret feel ready to say yes.`;
   let pct = Math.max(0, Math.min(100, (stats.trust / unlock) * 100));
-  if (stats.locked) {
+  if (stats.showerAgreed) {
+    state = "Goal met";
+    cls = "met";
+    text = "Margaret agreed to have a shower. The assessment has ended — your feedback is below.";
+    pct = 100;
+  } else if (stats.locked) {
     state = "Paused";
     cls = "paused";
     text = "Session paused for support. Click Reset when you are ready to begin again.";
   } else if (stats.disclosed) {
     state = "Worry shared";
     cls = "met";
-    text = "Margaret has shared her worry. Keep listening with care, or end the session for feedback.";
+    text = "Margaret has shared her worry. Offer practical help and a real choice, with no pressure.";
     pct = 100;
   } else if (stats.hiddenUnlocked) {
     state = "Trust unlocked";
@@ -485,7 +498,9 @@ function renderDashboard() {
 }
 
 function syncControls() {
-  const chatDisabled = isLocked || isEnded;
+  // While a wellbeing check-in is open, nothing else can be sent: the student must pick
+  // "I'm fine, carry on" or "I'm not fine — pause for support" (Reset always works).
+  const chatDisabled = isLocked || isEnded || checkinPending;
   const hasDraft = Boolean(textInput.value.trim());
   const busyListening = isVoiceBusy();
   const micSupported = neuralRecordingSupported();
@@ -494,7 +509,28 @@ function syncControls() {
   redoBtn.disabled = chatDisabled || isSending || busyListening || !micSupported || !hasDraft;
   textInput.disabled = chatDisabled;
   sendBtn.disabled = chatDisabled || isSending || busyListening;
-  feedbackBtn.disabled = isEnded || !hasTurns || isSending || isEndingFeedback || busyListening;
+  imFineBtn.disabled = !checkinPending || isSending || isLocked || isEnded;
+  imNotFineBtn.disabled = !checkinPending || isSending || isLocked || isEnded;
+  feedbackBtn.textContent = isEnded
+    ? feedbackLoaded
+      ? "Feedback shown"
+      : "Get your feedback"
+    : "End & get feedback";
+  // After Margaret agrees to a shower the session is already over, but feedback may still
+  // need loading (or retrying), so keep that one button available for it.
+  feedbackBtn.disabled =
+    !hasTurns ||
+    checkinPending ||
+    isSending ||
+    isEndingFeedback ||
+    busyListening ||
+    (isEnded && (feedbackLoaded || !showerWon));
+}
+
+function setCheckinPending(pending) {
+  checkinPending = Boolean(pending);
+  checkinBar.classList.toggle("hidden", !checkinPending);
+  syncControls();
 }
 
 function setLocked(locked) {
@@ -1146,19 +1182,22 @@ async function sendTurn(text) {
 
     updateMeters(data.trust, data.anxiety, data.locked ? null : data.tone);
     applySessionStats(data);
-    setTimer(data.elapsed_seconds, !data.locked);
-    setExamStatus(data.locked ? "paused" : "progress");
+    const endedByShower = Boolean(data.shower_agreed);
+    setTimer(data.elapsed_seconds, !data.locked && !data.ended);
+    setExamStatus(data.locked ? "paused" : data.ended ? "complete" : "progress");
     hasTurns = Boolean(data.can_end);
 
     if (data.locked) {
-      addMessage("system", data.reply);
+      setCheckinPending(false);
+      addMessage("system", data.reply, "alert");
       speak(data.reply);
       setLocked(true);
       return;
     }
     if (data.checkin) {
-      addMessage("system", data.reply);
-      restingStatus = "Ready";
+      addMessage("system", data.reply, "checkin");
+      setCheckinPending(true);
+      restingStatus = "Wellbeing check-in — choose I'm fine or I'm not fine.";
       speak(data.reply);
       statusEl.textContent = restingStatus;
       return;
@@ -1168,6 +1207,15 @@ async function sendTurn(text) {
     restingStatus = data.hidden_unlocked
       ? "Ready (Margaret trusts you enough to open up)"
       : "Ready";
+    if (endedByShower) {
+      // The server has already ended the session. From this moment the exam is complete:
+      // controls lock and the clock is frozen while Margaret's spoken reply still plays.
+      showerWon = true;
+      isEnded = true;
+      restingStatus = "Session complete";
+      statusEl.textContent = "Margaret agreed to have a shower — ending the assessment...";
+      syncControls();
+    }
 
     // Voice-first reveal: a typing bubble appears straight away, and the reply
     // text is filled in at the exact moment Margaret's voice starts. Reading and
@@ -1181,9 +1229,14 @@ async function sendTurn(text) {
       bubble.removeAttribute("aria-label");
       bubble.textContent = replyText;
       chat.scrollTop = chat.scrollHeight;
+      isSending = false;
+      if (endedByShower) {
+        syncControls();
+        requestFeedback({ automatic: true });
+        return;
+      }
       if (isLocked || isEnded) return;
       statusEl.textContent = restingStatus;
-      isSending = false;
       syncControls();
     };
 
@@ -1201,6 +1254,71 @@ async function sendTurn(text) {
     }
   }
 }
+
+// --- wellbeing check-in (mild distress) -----------------------------------
+
+async function answerCheckin(ok) {
+  if (!checkinPending || isSending || isLocked || isEnded) return;
+  const epoch = sessionEpoch;
+  isSending = true;
+  stopSpeaking();
+  statusEl.textContent = ok ? "Carrying on..." : "Pausing for support...";
+  syncControls();
+
+  try {
+    const res = await fetch("/api/checkin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ok }),
+    });
+    if (epoch !== sessionEpoch) return;
+    if (!res.ok) {
+      const body = await res.json().catch(() => null);
+      if (epoch !== sessionEpoch) return;
+      const detail = body && body.detail;
+      statusEl.textContent =
+        typeof detail === "string" ? detail : `Server error ${res.status}. Check the terminal.`;
+      return;
+    }
+    const data = await res.json();
+    if (epoch !== sessionEpoch) return;
+
+    updateMeters(data.trust, data.anxiety, data.last_tone || null);
+    applySessionStats(data);
+    hasTurns = Boolean(data.can_end);
+    setCheckinPending(false);
+
+    if (!ok || data.locked) {
+      setTimer(data.elapsed_seconds, false);
+      setExamStatus("paused");
+      if (data.student_line) addMessage("student", data.student_line);
+      addMessage("system", data.reply, "alert");
+      speak(data.reply);
+      setLocked(true);
+      return;
+    }
+
+    setTimer(data.elapsed_seconds, data.turns > 0 || data.elapsed_seconds > 0);
+    setExamStatus(data.turns > 0 || data.elapsed_seconds > 0 ? "progress" : "ready");
+    addMessage("student", data.reply || "I'm fine, thanks — I can carry on.");
+    restingStatus = data.hidden_unlocked
+      ? "Ready (Margaret trusts you enough to open up)"
+      : "Ready";
+    statusEl.textContent = "Carrying on — take your time.";
+  } catch (err) {
+    if (epoch !== sessionEpoch) return;
+    console.error(err);
+    statusEl.textContent = "Connection error — check that the server is running.";
+  } finally {
+    if (epoch === sessionEpoch) {
+      isSending = false;
+      syncControls();
+    }
+  }
+}
+
+imFineBtn.addEventListener("click", () => answerCheckin(true));
+imNotFineBtn.addEventListener("click", () => answerCheckin(false));
 
 // --- feedback -------------------------------------------------------------
 
@@ -1246,7 +1364,14 @@ function renderFeedback(data) {
   headText.append(eyebrow, title);
   const chip = document.createElement("span");
   chip.className = "chip";
-  chip.textContent = summary.paused_for_distress ? "Paused for support" : "Completed";
+  if (summary.paused_for_distress) {
+    chip.textContent = "Paused for support";
+  } else if (summary.shower_agreed) {
+    chip.textContent = "Goal met — shower agreed";
+    chip.classList.add("met");
+  } else {
+    chip.textContent = "Completed";
+  }
   head.append(headText, chip);
   feedbackPanel.appendChild(head);
 
@@ -1328,13 +1453,18 @@ function renderFeedback(data) {
   feedbackPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
 
-feedbackBtn.addEventListener("click", async () => {
-  if (isEnded || isSending || isEndingFeedback || !hasTurns) return;
+async function requestFeedback({ automatic = false } = {}) {
+  if (isSending || isEndingFeedback || !hasTurns || checkinPending) return;
+  if (feedbackLoaded) return;
+  // Ended sessions only allow a retry of the automatic feedback after a shower agreement.
+  if (!automatic && isEnded && !showerWon) return;
   const epoch = sessionEpoch;
   isEndingFeedback = true;
-  stopSpeaking();
+  // Automatic means Margaret has just agreed to a shower: the voice reply is still
+  // playing, so leave it alone and let the timer stay stopped at its ended value.
+  if (!automatic) stopSpeaking();
   // Time on task stops when the student chooses to end the session.
-  const timerWasRunning = timerRunning;
+  const timerWasRunning = !automatic && timerRunning;
   if (timerWasRunning) {
     timerBaseSeconds = currentElapsedSeconds();
     timerRunning = false;
@@ -1361,9 +1491,12 @@ feedbackBtn.addEventListener("click", async () => {
     const data = await res.json();
     if (epoch !== sessionEpoch) return; // Reset was clicked while feedback was loading
     isEnded = true;
+    feedbackLoaded = true;
     renderFeedback(data);
     setExamStatus("complete");
-    statusEl.textContent = "Session complete. Review your feedback, then click Reset for a new session.";
+    statusEl.textContent = data.summary && data.summary.shower_agreed
+      ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
+      : "Session complete. Review your feedback, then click Reset for a new session.";
   } catch (err) {
     if (epoch !== sessionEpoch) return;
     console.error(err);
@@ -1375,7 +1508,9 @@ feedbackBtn.addEventListener("click", async () => {
       syncControls();
     }
   }
-});
+}
+
+feedbackBtn.addEventListener("click", () => requestFeedback());
 
 // --- form -----------------------------------------------------------------
 
@@ -1411,6 +1546,9 @@ resetBtn.addEventListener("click", async () => {
   updateMeters(INITIAL_SCORES.trust, INITIAL_SCORES.anxiety, null);
   hasTurns = false;
   isEnded = false;
+  showerWon = false;
+  feedbackLoaded = false;
+  setCheckinPending(false);
   restingStatus = "Ready";
   setLocked(false);
   resetStats();
@@ -1440,21 +1578,38 @@ async function restoreSession() {
     if (typeof data.trust === "number" && typeof data.anxiety === "number") {
       updateMeters(data.trust, data.anxiety, data.last_tone || null);
     }
-    (data.messages || []).forEach((m) => addMessage(m.speaker, m.text));
+    (data.messages || []).forEach((m) => addMessage(m.speaker, m.text, m.kind));
     hasTurns = Boolean(data.can_end);
     applySessionStats(data);
+    showerWon = Boolean(data.shower_agreed);
+    feedbackLoaded = Boolean(data.feedback);
     const elapsed = typeof data.elapsed_seconds === "number" ? data.elapsed_seconds : 0;
     setTimer(elapsed, !data.ended && !data.locked && (elapsed > 0 || data.turns > 0));
+    setCheckinPending(Boolean(data.checkin_pending) && !data.ended && !data.locked);
 
     if (data.ended) {
       isEnded = true;
       setExamStatus("complete");
-      if (data.feedback) renderFeedback(data.feedback);
-      statusEl.textContent =
-        "Session complete. Review your feedback, then click Reset for a new session.";
+      if (data.feedback) {
+        renderFeedback(data.feedback);
+        statusEl.textContent = data.feedback.summary && data.feedback.summary.shower_agreed
+          ? "Margaret agreed to have a shower — goal met. Review your feedback, then click Reset for a new session."
+          : "Session complete. Review your feedback, then click Reset for a new session.";
+      } else if (showerWon) {
+        statusEl.textContent = "Margaret agreed to have a shower. Preparing your feedback...";
+        syncControls();
+        requestFeedback({ automatic: true });
+      } else {
+        statusEl.textContent =
+          "Session complete. Review your feedback, then click Reset for a new session.";
+      }
     } else if (data.locked) {
       setExamStatus("paused");
       setLocked(true);
+    } else if (data.checkin_pending) {
+      setExamStatus("progress");
+      restingStatus = "Wellbeing check-in — choose I'm fine or I'm not fine.";
+      statusEl.textContent = restingStatus;
     } else if (data.turns > 0) {
       setExamStatus("progress");
       statusEl.textContent =

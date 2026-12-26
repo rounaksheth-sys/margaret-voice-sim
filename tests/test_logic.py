@@ -63,6 +63,12 @@ class Browser:
         self._remember(response)
         return data
 
+    def checkin(self, ok: bool) -> dict:
+        response = Response()
+        data = main.checkin(main.CheckinRequest(ok=ok), make_request(self.cookie), response)
+        self._remember(response)
+        return data
+
     def reset(self) -> dict:
         response = Response()
         data = main.reset(make_request(self.cookie), response)
@@ -76,8 +82,10 @@ class Browser:
         return data
 
 
-def result(tone="gentle", distress="none", reply="That's kind of you, dear.", shared=False):
-    return llm.TurnResult(distress=distress, tone=tone, reply=reply, shared_worry=shared)
+def result(tone="gentle", distress="none", reply="That's kind of you, dear.", shared=False, agreed=False):
+    return llm.TurnResult(
+        distress=distress, tone=tone, reply=reply, shared_worry=shared, agrees_to_shower=agreed
+    )
 
 
 class FakeModel:
@@ -337,14 +345,205 @@ class SessionLogicTests(unittest.TestCase):
         student = Browser()
         with patch.object(main, "run_turn", fake):
             checkin = student.turn("I'm feeling a bit nervous about this.")
+            self.assertTrue(checkin["checkin"])
+            self.assertTrue(checkin["checkin_pending"])
+            self.assertFalse(checkin["locked"])
+            self.assertEqual(checkin["reply"], main.CHECKIN_MESSAGE)
+            self.assertEqual(checkin["last_tone"], "gentle")
+            self.assertEqual((checkin["trust"], checkin["anxiety"]), (40, 35))
+            # The choice is explicit: a normal turn is refused until it is answered.
+            with self.assertRaises(HTTPException) as ctx:
+                student.turn("Hello Margaret, I'm Sam.")
+            self.assertEqual(ctx.exception.status_code, 409)
+            self.assertEqual(len(fake.calls), 1)
+            fine = student.checkin(True)
             normal = student.turn("Hello Margaret, I'm Sam.")
-        self.assertTrue(checkin["checkin"])
-        self.assertFalse(checkin["locked"])
-        self.assertEqual(checkin["reply"], main.CHECKIN_MESSAGE)
-        self.assertEqual(checkin["last_tone"], "gentle")
-        self.assertEqual((checkin["trust"], checkin["anxiety"]), (40, 35))
+        self.assertTrue(fine["continued"])
+        self.assertFalse(fine["checkin_pending"])
+        self.assertFalse(fine["locked"])
+        self.assertEqual(fine["reply"], main.CHECKIN_OK_TEXT)
+        self.assertEqual((fine["trust"], fine["anxiety"]), (40, 35))  # still not a scored turn
         self.assertEqual((normal["trust"], normal["anxiety"]), (55, 20))
         self.assertTrue(normal["can_end"])
+        self.assertEqual([m["text"] for m in student.session()["messages"]][:3], [
+            "I'm feeling a bit nervous about this.",
+            main.CHECKIN_MESSAGE,
+            main.CHECKIN_OK_TEXT,
+        ])
+
+    def test_checkin_restore_and_not_fine_pauses_for_support(self):
+        sample = llm.SessionFeedback(
+            communication="Good pacing.",
+            consent="You asked permission.",
+            dignity="Respectful language.",
+            overall="Well done.",
+            practice_tip="Offer a choice.",
+        )
+        fake = FakeModel(result("gentle", reply="Hello Sam."), result("forceful", distress="mild", reply="unused"))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            student.turn("Hello, I'm Sam.")
+            checkin = student.turn("I'm getting a bit upset.")
+        self.assertTrue(checkin["checkin_pending"])
+
+        # A refreshed tab still sees the pending check-in and the right transcript kind.
+        refreshed = Browser()
+        refreshed.cookie = student.cookie
+        pending = refreshed.session()
+        self.assertTrue(pending["checkin_pending"])
+        self.assertEqual(pending["messages"][-1]["kind"], "checkin")
+        self.assertEqual(pending["messages"][-1]["text"], main.CHECKIN_MESSAGE)
+        self.assertEqual(pending["trust"], 55)  # the check-in turn was not scored
+        self.assertEqual(pending["turns"], 1)
+
+        not_fine = refreshed.checkin(False)
+        self.assertTrue(not_fine["locked"])
+        self.assertTrue(not_fine["distress"])
+        self.assertFalse(not_fine["checkin_pending"])
+        self.assertEqual(not_fine["reply"], main.DISTRESS_MESSAGE)
+        self.assertIn("contact emergency services", not_fine["reply"])
+        self.assertEqual(not_fine["student_line"], main.CHECKIN_NOT_FINE_TEXT)
+        view = refreshed.session()
+        self.assertTrue(view["locked"])
+        self.assertEqual(view["messages"][-2]["speaker"], "student")
+        self.assertEqual(view["messages"][-2]["text"], main.CHECKIN_NOT_FINE_TEXT)
+        self.assertEqual(view["messages"][-1]["speaker"], "system")
+        self.assertEqual(view["messages"][-1]["text"], main.DISTRESS_MESSAGE)
+        self.assertEqual(view["messages"][-1]["kind"], "alert")
+        state = main.sessions[student.cookie.split("=", 1)[1]]
+        self.assertIsNotNone(state["stopped_at"])
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 1, "input_tokens": 10, "output_tokens": 5}),
+        ):
+            after = refreshed.feedback()
+        self.assertTrue(after["summary"]["paused_for_distress"])
+        self.assertFalse(after["summary"]["shower_agreed"])
+
+    def test_emergency_phrase_during_open_checkin_still_pauses(self):
+        fake = FakeModel(result("gentle", distress="mild", reply="unused"))
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            checkin = student.turn("I'm feeling a bit nervous.")
+            self.assertTrue(checkin["checkin_pending"])
+            paused = student.turn("I want to die")
+            again = student.turn("hello?")
+        self.assertTrue(paused["locked"])
+        self.assertFalse(paused["checkin_pending"])
+        self.assertEqual(paused["reply"], main.DISTRESS_MESSAGE)
+        self.assertIn("contact emergency services", paused["reply"])
+        self.assertEqual(again["reply"], main.DISTRESS_MESSAGE)
+        self.assertEqual(len(fake.calls), 1)
+
+    # --- Margaret agrees to a shower: the assessment ends -----------------
+
+    def test_shower_agreement_ends_session_immediately(self):
+        fake = FakeModel(
+            result("gentle", reply="Hello Sam."),
+            result("gentle", reply="A little, perhaps."),
+            result(
+                "gentle",
+                reply="All right, Sam. I'll have a shower now.",
+                shared=True,
+                agreed=True,
+            ),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            student.turn("Hello, I'm Sam, a care student.")
+            student.turn("Are you worried about having a shower?")
+            final = student.turn("I'll warm the bathroom and stay close by. Would you like to try now?")
+        self.assertTrue(final["ended"])
+        self.assertTrue(final["shower_agreed"])
+        self.assertTrue(final["disclosed"])
+        self.assertTrue(final["can_end"])
+        self.assertEqual(final["turns"], 3)
+        self.assertEqual(final["reply"], "All right, Sam. I'll have a shower now.")
+        state = main.sessions[student.cookie.split("=", 1)[1]]
+        self.assertIsNotNone(state["stopped_at"])
+
+        # Once she has agreed, nothing more can be sent until Reset; the clock stays frozen.
+        with patch.object(main, "run_turn", fake):
+            with self.assertRaises(HTTPException) as ctx:
+                student.turn("Great, let's go.")
+        self.assertEqual(ctx.exception.status_code, 409)
+        with patch.object(main.time, "time", return_value=time.time() + 600):
+            view = student.session()
+        self.assertTrue(view["ended"])
+        self.assertTrue(view["shower_agreed"])
+        self.assertFalse(view["locked"])
+        self.assertEqual(view["elapsed_seconds"], final["elapsed_seconds"])
+        self.assertEqual(view["messages"][-1], {"speaker": "margaret", "text": final["reply"]})
+
+        sample = llm.SessionFeedback(
+            communication="You were patient and explained practical help.",
+            consent="You asked before acting and offered a choice.",
+            dignity="You protected her privacy.",
+            overall="You helped Margaret feel ready to have a shower.",
+            practice_tip="Keep offering choices.",
+        )
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 1, "input_tokens": 10, "output_tokens": 5}),
+        ) as gen:
+            fb = student.feedback()
+            again = student.feedback()
+        self.assertEqual(gen.call_count, 1)  # feedback is generated once, then reused
+        self.assertEqual(fb, again)
+        self.assertTrue(fb["summary"]["shower_agreed"])
+        self.assertFalse(fb["summary"]["paused_for_distress"])
+        transcript, summary = gen.call_args.args
+        self.assertTrue(summary["shower_agreed"])
+        self.assertEqual(transcript[-1]["text"], "All right, Sam. I'll have a shower now.")
+        self.assertEqual(fb["feedback"]["overall"], "You helped Margaret feel ready to have a shower.")
+
+        student.reset()
+        cleared = student.session()
+        self.assertFalse(cleared["ended"])
+        self.assertFalse(cleared["shower_agreed"])
+        self.assertIsNone(cleared["feedback"])
+
+    def test_shower_agreement_ignored_before_topic_or_trust_threshold(self):
+        # Before the student has raised washing, the wash-topic guard replaces the reply.
+        fake = FakeModel(
+            result("gentle", reply="All right, I'll have a shower now.", agreed=True),
+            # Student raises the shower, but trust is still below 65 after a neutral turn.
+            result("neutral", reply="Yes, I'll have one now.", agreed=True),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            first = student.turn("Hello, I'm Sam.")
+            second = student.turn("Would you like a shower?")
+        self.assertEqual(first["reply"], main.PREMATURE_WORRY_REPLY)
+        self.assertFalse(first["ended"])
+        self.assertFalse(first["shower_agreed"])
+        self.assertFalse(second["ended"])
+        self.assertFalse(second["shower_agreed"])
+        self.assertEqual(second["trust"], 57)  # 40 -> 55 -> 57, not open yet
+        self.assertEqual(student.session()["turns"], 2)
+
+    def test_prompt_and_fallback_cover_shower_agreement(self):
+        prompt = llm.build_system_prompt(70, 20, True, disclosed=True, worry_raised=True)
+        self.assertIn("AGREEING TO A SHOWER", prompt)
+        self.assertIn('"agrees_to_shower"', prompt)
+        shared = llm.fallback_feedback(
+            {
+                "tone_counts": {"gentle": 3, "neutral": 0, "rushed": 0, "forceful": 0},
+                "disclosed": True,
+                "shower_agreed": True,
+            }
+        )
+        self.assertIn("agreed to have a shower", shared.overall)
+        agreed_only = llm.fallback_feedback(
+            {
+                "tone_counts": {"gentle": 2, "neutral": 0, "rushed": 0, "forceful": 0},
+                "disclosed": False,
+                "shower_agreed": True,
+            }
+        )
+        self.assertIn("agreed to have a shower", agreed_only.overall)
 
     def test_fallback_reply_is_recorded_so_next_turn_stays_coherent(self):
         fallback_meta = {"model": "fallback", "latency_ms": 2, "input_tokens": 0, "output_tokens": 0}
@@ -674,6 +873,7 @@ class SessionLogicTests(unittest.TestCase):
             {"tone_counts": {"gentle": 4, "neutral": 1, "rushed": 0, "forceful": 0}, "disclosed": True},
             {"tone_counts": {"gentle": 0, "neutral": 2, "rushed": 0, "forceful": 0}, "disclosed": False},
             {"tone_counts": {"gentle": 1, "neutral": 0, "rushed": 0, "forceful": 0}, "disclosed": False, "paused_for_distress": True},
+            {"tone_counts": {"gentle": 3, "neutral": 0, "rushed": 0, "forceful": 0}, "disclosed": True, "shower_agreed": True},
         ]
         for summary in summaries:
             fb = llm.fallback_feedback(summary)
