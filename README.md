@@ -14,6 +14,10 @@ Voice has a single path, with no settings to pick:
 - **Output:** Margaret replies in one fixed natural British female voice (`en-GB-SoniaNeural` via edge-tts). The reply is revealed *voice-first*: a three-dot typing bubble shows while the complete MP3 clip is prepared, then the caption and her voice start together. If the neural voice is unreachable, replies fall back automatically to the browser's built-in speech synthesis; if transcription is unavailable, the status line asks the student to type.
 - **Privacy:** audio clips are sent to the server/Gemini for transcription and are not stored; reply text is sent to the edge-tts service for speech. Nothing is written to disk.
 
+## Exam screen and score dashboard
+
+The page is laid out like an assessment station: a bar across the top shows candidate, station, **time on task** and **status** (Ready / In progress / Paused / Complete); a scenario brief sits above the conversation; and a **live score dashboard** runs beside it (below it on narrow screens). The dashboard shows trust and anxiety with the change from the last scored turn, progress toward the session goal (trust 65, then Margaret's worry shared), a trend chart of both scores turn by turn with the unlock line marked, the tone mix of scored turns, and an attempt log coloured by tone label. Every scored turn is recorded in the server-side session (`score_history`, newest 200 points), so the dashboard is restored after a refresh; a mild-distress check-in does not score, a distress pause keeps the last scores and freezes the clock, and **Reset** clears the dashboard. **End & get feedback** turns the panel into a result card with the same score tiles, tone mix and coaching notes.
+
 ## Quick start
 
 Requires Python 3.11+, network access, and Chrome or Edge (for microphone input).
@@ -61,10 +65,10 @@ Copy `.env.example` to `.env` and fill in the key. Only `GEMINI_API_KEY` is requ
 
 | Endpoint | Body | Returns |
 | --- | --- | --- |
-| `POST /api/turn` | `{ "text": "..." }` (1–1000 chars) | Margaret's reply, `tone`, `trust`, `anxiety`, `locked`, `disclosed`, `can_end`, `last_tone`, optional `checkin` |
-| `POST /api/feedback` | - | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and rough estimated cost (role-play and feedback tokens only; excludes voice transcription). Ends the session. |
-| `POST /api/reset` | - | Clears the current browser session, including the tone badge (`last_tone`) |
-| `GET /api/session` | - | Restores this browser's state after a page refresh: messages, meters, `last_tone`, locked/ended flags, last feedback |
+| `POST /api/turn` | `{ "text": "..." }` (1–1000 chars) | Margaret's reply, `tone`, `trust`, `anxiety`, `locked`, `disclosed`, `can_end`, `last_tone`, `turns`, `tone_counts`, `score_history` (per scored turn: turn, tone, trust, anxiety and clamped deltas), `elapsed_seconds`, optional `checkin` |
+| `POST /api/feedback` | - | Coaching `feedback` (communication, consent, dignity, overall, practice_tip), session `summary`, token `usage` and rough estimated cost (role-play and feedback tokens only; excludes voice transcription). Ends the session and stops the clock. |
+| `POST /api/reset` | - | Clears the current browser session, including the tone badge (`last_tone`), score history, tone counts and the time-on-task clock |
+| `GET /api/session` | - | Restores this browser's state after a page refresh: messages, meters, `last_tone`, score dashboard data (`turns`, `tone_counts`, `score_history`, `elapsed_seconds`), locked/ended flags, last feedback |
 | `POST /api/transcribe` | `{ "audio_base64": "...", "mime_type": "audio/webm" }` (≤ 8 MB clip) | `{ "text": "..." }` verbatim transcript via Gemini (strict prompt, temperature 0); 400 on bad format/data, 503 if the service fails |
 | `POST /api/speak` | `{ "text": "..." }` | `{ "audio_base64": "...", "mime_type": "audio/mpeg" }` - one complete MP3 in the fixed voice `en-GB-SoniaNeural`; 400 on blank text, 503 if neural TTS is unavailable (a `voice` field from older clients is ignored) |
 
@@ -93,7 +97,7 @@ No network or API key needed:
 .\venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
-33 tests covering tone deltas, score clamping, history windowing, trust unlock and one-way disclosure, high/mild/keyword distress handling (including curly-apostrophe transcripts, the self-harm phrases, the emergency-services line, and that the frontend phrase list matches the backend), fallback coherence, per-session isolation, feedback gating and usage accounting, session restore after a page refresh, `last_tone` restore across refresh/pause/feedback/reset, default retry-only model selection (optional fallback model), strict STT settings with retry behaviour, fixed-voice MP3 synthesis, and the `/api/speak` endpoint (base64 clip, legacy `voice` field ignored, blank text, 503 on failure).
+37 tests covering tone deltas, score clamping, history windowing, trust unlock and one-way disclosure, high/mild/keyword distress handling (including curly-apostrophe transcripts, the self-harm phrases, the emergency-services line, and that the frontend phrase list matches the backend), fallback coherence, per-session isolation, feedback gating and usage accounting, session restore after a page refresh, `last_tone` restore across refresh/pause/feedback/reset, per-turn score history (clamped deltas, check-ins excluded, cap, reset), time on task (starts on the first turn, freezes on pause or feedback, resets), default retry-only model selection (optional fallback model), strict STT settings with retry behaviour, fixed-voice MP3 synthesis, and the `/api/speak` endpoint (base64 clip, legacy `voice` field ignored, blank text, 503 on failure).
 
 ## Project structure
 

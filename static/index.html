@@ -3,64 +3,180 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Talk with Margaret</title>
+  <title>Care Communication Assessment · Talk with Margaret</title>
   <link rel="icon" href="data:," />
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main class="app">
-    <header>
-      <div>
-        <h1>Margaret</h1>
-        <p class="subtitle">Care communication practice simulation (fictional resident)</p>
+  <header class="exam-bar">
+    <div class="exam-bar-inner">
+      <div class="exam-brand">
+        <span class="exam-logo" aria-hidden="true">M</span>
+        <div>
+          <p class="exam-kicker">Practice assessment</p>
+          <h1 class="exam-title">Care communication · Talk with Margaret</h1>
+        </div>
       </div>
-      <span id="toneBadge" class="tone-badge hidden">Tone: —</span>
-    </header>
-
-    <div class="meters">
-      <div class="meter">
-        <div class="meter-label"><span>Trust</span><span id="trustVal">40</span></div>
-        <div class="bar"><div id="trustBar" class="fill trust" style="width: 40%"></div></div>
-      </div>
-      <div class="meter">
-        <div class="meter-label"><span>Anxiety</span><span id="anxietyVal">35</span></div>
-        <div class="bar"><div id="anxietyBar" class="fill anxiety" style="width: 35%"></div></div>
-      </div>
+      <dl class="exam-meta">
+        <div>
+          <dt>Candidate</dt>
+          <dd>Care student</dd>
+        </div>
+        <div>
+          <dt>Station</dt>
+          <dd>1 of 1 · Role-play</dd>
+        </div>
+        <div>
+          <dt>Time on task</dt>
+          <dd><span id="examTimer">00:00</span></dd>
+        </div>
+        <div>
+          <dt>Status</dt>
+          <dd><span id="examStatus" class="status-pill" data-state="ready">Ready</span></dd>
+        </div>
+      </dl>
     </div>
+  </header>
 
-    <div id="micMeter" class="mic-meter" aria-hidden="true">
-      <div id="micLevelBar" class="mic-level"></div>
-    </div>
+  <main class="exam-shell">
+    <section class="exam-main" aria-label="Assessment">
+      <article class="card brief-card">
+        <div class="brief-top">
+          <div>
+            <p class="eyebrow">Scenario brief</p>
+            <h2 class="brief-title">Margaret, 82 — reluctant to have a shower</h2>
+          </div>
+          <span class="chip">Voice role-play · 3–5 min</span>
+        </div>
+        <p class="brief-text">
+          Margaret is a fictional care-home resident with mild memory loss. Build rapport, ask before
+          acting and protect her dignity. Press <strong>End &amp; get feedback</strong> when you are ready.
+        </p>
+        <ul class="brief-goals">
+          <li><span>1</span>Introduce yourself</li>
+          <li><span>2</span>Ask before acting</li>
+          <li><span>3</span>Respect her choice</li>
+        </ul>
+      </article>
 
-    <div id="distressBanner" class="distress-banner hidden">
-      <strong>Session paused — trainer support recommended.</strong>
-      <p>The simulation stepped out of character because you may be feeling distressed. Click Reset when you are ready to start a new session.</p>
-    </div>
+      <article class="card session-card">
+        <div class="session-head">
+          <div class="resident">
+            <span class="avatar" aria-hidden="true">M</span>
+            <div>
+              <h2 class="resident-name">Margaret</h2>
+              <p class="resident-sub">82 · Resident · Simulated voice</p>
+            </div>
+          </div>
+          <span id="toneBadge" class="tone-badge hidden">Tone: —</span>
+        </div>
 
-    <section id="chat" class="chat" aria-live="polite"></section>
+        <div id="distressBanner" class="distress-banner hidden" role="alert">
+          <strong>Session paused — trainer support recommended.</strong>
+          <p>The simulation stepped out of character because you may be feeling distressed. Click Reset when you are ready to start a new session.</p>
+        </div>
 
-    <section id="feedbackPanel" class="feedback hidden" aria-live="polite"></section>
+        <section id="chat" class="chat" aria-live="polite" aria-label="Conversation with Margaret"></section>
 
-    <div id="status" class="status">Ready</div>
+        <div class="composer">
+          <div id="micMeter" class="mic-meter" aria-hidden="true">
+            <div id="micLevelBar" class="mic-level"></div>
+          </div>
+          <div id="status" class="status" role="status">Ready</div>
+          <div class="controls">
+            <button id="micBtn" type="button" class="mic-btn">
+              <svg class="icon icon-mic" viewBox="0 0 24 24" width="17" height="17" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><line x1="12" y1="19" x2="12" y2="22"/></svg>
+              <svg class="icon icon-stop" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+              <span id="micLabel">Click to Speak</span>
+            </button>
+            <button id="redoBtn" type="button" class="secondary" disabled title="Clear the draft and speak again">↺ Redo</button>
+            <button id="feedbackBtn" type="button" disabled>End &amp; get feedback</button>
+            <button id="resetBtn" type="button">Reset</button>
+          </div>
+          <form id="textForm" class="text-form">
+            <input
+              id="textInput"
+              type="text"
+              maxlength="1000"
+              autocomplete="off"
+              aria-label="Type what you want to say to Margaret"
+              placeholder="Or type what you want to say..."
+            />
+            <button id="sendBtn" type="submit">Send</button>
+          </form>
+        </div>
+      </article>
 
-    <div class="controls">
-      <button id="micBtn" type="button">🎤 Click to Speak</button>
-      <button id="redoBtn" type="button" class="secondary" disabled title="Clear the draft and speak again">↺ Redo</button>
-      <button id="feedbackBtn" type="button" class="secondary" disabled>End &amp; get feedback</button>
-      <button id="resetBtn" type="button" class="secondary">Reset</button>
-    </div>
+      <section id="feedbackPanel" class="card feedback hidden" aria-live="polite"></section>
+    </section>
 
-    <form id="textForm" class="text-form">
-      <input
-        id="textInput"
-        type="text"
-        maxlength="1000"
-        autocomplete="off"
-        aria-label="Type what you want to say to Margaret"
-        placeholder="Or type what you want to say..."
-      />
-      <button id="sendBtn" type="submit">Send</button>
-    </form>
+    <aside class="dash" aria-label="Score dashboard">
+      <section class="card dash-card">
+        <div class="dash-head">
+          <div>
+            <p class="eyebrow">Live</p>
+            <h2>Score dashboard</h2>
+          </div>
+          <span id="turnChip" class="chip">Turn 0</span>
+        </div>
+
+        <div class="score-grid">
+          <div class="score-tile">
+            <div class="score-top"><span>Trust</span><span id="trustDelta" class="delta"></span></div>
+            <div class="score-value"><span id="trustVal">40</span><small>/100</small></div>
+            <div class="bar"><div id="trustBar" class="fill trust" style="width: 40%"></div></div>
+            <p class="score-hint">Grows with gentle, respectful turns</p>
+          </div>
+          <div class="score-tile">
+            <div class="score-top"><span>Anxiety</span><span id="anxietyDelta" class="delta"></span></div>
+            <div class="score-value"><span id="anxietyVal">35</span><small>/100</small></div>
+            <div class="bar"><div id="anxietyBar" class="fill anxiety" style="width: 35%"></div></div>
+            <p class="score-hint">Falls when you go at her pace</p>
+          </div>
+        </div>
+
+        <div class="goal-box">
+          <div class="goal-head">
+            <span class="eyebrow">Session goal</span>
+            <span id="goalState" class="goal-state">In progress</span>
+          </div>
+          <p id="goalText" class="goal-text">Reach trust 65 and ask gently for Margaret to share her worry.</p>
+          <div class="bar goal-bar"><div id="goalBar" class="fill goal" style="width: 62%"></div></div>
+        </div>
+
+        <div class="dash-section">
+          <div class="dash-section-head">
+            <h3>Score trend</h3>
+            <span class="legend"><span class="dot trust"></span>Trust <span class="dot anxiety"></span>Anxiety</span>
+          </div>
+          <div id="trendChart" class="trend-chart" role="img" aria-label="Score trend by turn"></div>
+        </div>
+
+        <div class="dash-section">
+          <div class="dash-section-head">
+            <h3>Tone mix</h3>
+            <span id="lastToneInline" class="dash-note">No turns yet</span>
+          </div>
+          <div id="toneMixBar" class="tone-mix empty">No scored turns yet</div>
+          <ul class="tone-counts" aria-label="Tone counts">
+            <li class="gentle"><span>Gentle</span><strong id="count-gentle">0</strong></li>
+            <li class="neutral"><span>Neutral</span><strong id="count-neutral">0</strong></li>
+            <li class="rushed"><span>Rushed</span><strong id="count-rushed">0</strong></li>
+            <li class="forceful"><span>Forceful</span><strong id="count-forceful">0</strong></li>
+          </ul>
+        </div>
+
+        <div class="dash-section">
+          <div class="dash-section-head">
+            <h3>Attempt log</h3>
+            <span class="dash-note">Colour = tone label</span>
+          </div>
+          <div id="turnPalette" class="turn-palette">
+            <span class="palette-empty">Scored turns appear here, coloured by tone label.</span>
+          </div>
+        </div>
+      </section>
+    </aside>
   </main>
 
   <script src="app.js"></script>

@@ -16,6 +16,25 @@ const toneBadge = document.getElementById("toneBadge");
 const distressBanner = document.getElementById("distressBanner");
 const micMeter = document.getElementById("micMeter");
 const micLevelBar = document.getElementById("micLevelBar");
+const micLabel = document.getElementById("micLabel");
+const examTimer = document.getElementById("examTimer");
+const examStatus = document.getElementById("examStatus");
+const turnChip = document.getElementById("turnChip");
+const trustDelta = document.getElementById("trustDelta");
+const anxietyDelta = document.getElementById("anxietyDelta");
+const goalState = document.getElementById("goalState");
+const goalText = document.getElementById("goalText");
+const goalBar = document.getElementById("goalBar");
+const trendChart = document.getElementById("trendChart");
+const toneMixBar = document.getElementById("toneMixBar");
+const lastToneInline = document.getElementById("lastToneInline");
+const turnPalette = document.getElementById("turnPalette");
+const toneCountEls = {
+  gentle: document.getElementById("count-gentle"),
+  neutral: document.getElementById("count-neutral"),
+  rushed: document.getElementById("count-rushed"),
+  forceful: document.getElementById("count-forceful"),
+};
 
 // Keep in sync with DISTRESS_BACKUP_PHRASES in main.py. A voice transcript that
 // matches one of these is sent straight away instead of stopping in the text box:
@@ -45,6 +64,34 @@ let isLocked = false;
 let isEnded = false;
 let isEndingFeedback = false;
 let hasTurns = false;
+
+// score dashboard (kept in sync with the server via snapshot fields)
+const TONE_ORDER = ["gentle", "neutral", "rushed", "forceful"];
+const TONE_LABELS = { gentle: "Gentle", neutral: "Neutral", rushed: "Rushed", forceful: "Forceful" };
+const INITIAL_SCORES = { trust: 40, anxiety: 35, unlock: 65 };
+const ZERO_TONES = { gentle: 0, neutral: 0, rushed: 0, forceful: 0 };
+
+function freshStats() {
+  return {
+    trust: INITIAL_SCORES.trust,
+    anxiety: INITIAL_SCORES.anxiety,
+    turns: 0,
+    history: [],
+    toneCounts: { ...ZERO_TONES },
+    disclosed: false,
+    hiddenUnlocked: false,
+    locked: false,
+    lastTone: null,
+  };
+}
+
+let stats = freshStats();
+
+// exam clock (time on task)
+let timerRunning = false;
+let timerBaseSeconds = 0;
+let timerSyncedAt = 0;
+let timerInterval = null;
 
 // microphone capture
 let mediaRecorder = null;
@@ -130,6 +177,49 @@ if ("speechSynthesis" in window) {
   window.speechSynthesis.onvoiceschanged = loadVoices;
 }
 
+// --- exam clock and status pill -------------------------------------------
+
+function formatClock(totalSeconds) {
+  const secs = Math.max(0, Math.floor(totalSeconds));
+  const h = Math.floor(secs / 3600);
+  const m = Math.floor((secs % 3600) / 60);
+  const s = secs % 60;
+  const mm = String(m).padStart(2, "0");
+  const ss = String(s).padStart(2, "0");
+  return h > 0 ? `${h}:${mm}:${ss}` : `${mm}:${ss}`;
+}
+
+function currentElapsedSeconds() {
+  if (!timerRunning) return timerBaseSeconds;
+  return timerBaseSeconds + (performance.now() - timerSyncedAt) / 1000;
+}
+
+function renderTimer() {
+  examTimer.textContent = formatClock(currentElapsedSeconds());
+}
+
+function startTimer() {
+  if (timerRunning) return;
+  timerRunning = true;
+  timerSyncedAt = performance.now();
+  if (!timerInterval) timerInterval = setInterval(renderTimer, 250);
+}
+
+// elapsed: seconds reported by the server; running: whether the clock keeps counting.
+function setTimer(elapsed, running) {
+  timerBaseSeconds = typeof elapsed === "number" ? elapsed : 0;
+  timerSyncedAt = performance.now();
+  timerRunning = Boolean(running);
+  if (timerRunning && !timerInterval) timerInterval = setInterval(renderTimer, 250);
+  renderTimer();
+}
+
+function setExamStatus(state) {
+  const labels = { ready: "Ready", progress: "In progress", paused: "Paused", complete: "Complete" };
+  examStatus.dataset.state = state;
+  examStatus.textContent = labels[state] || labels.ready;
+}
+
 // --- messages, meters, controls -------------------------------------------
 
 function addMessage(sender, text) {
@@ -166,6 +256,232 @@ function updateMeters(trust, anxiety, tone) {
     toneBadge.textContent = `Tone: ${tone}`;
     toneBadge.className = `tone-badge ${tone}`;
   }
+}
+
+// --- score dashboard -------------------------------------------------------
+
+function signed(n) {
+  if (n > 0) return `+${n}`;
+  if (n < 0) return `\u2212${Math.abs(n)}`;
+  return "0";
+}
+
+function deltaClass(delta, goodWhenPositive) {
+  if (!delta) return "";
+  return (goodWhenPositive ? delta > 0 : delta < 0) ? "good" : "bad";
+}
+
+function lastScoredPoint() {
+  return stats.history.length ? stats.history[stats.history.length - 1] : null;
+}
+
+function setDelta(el, value, goodWhenPositive) {
+  el.classList.remove("good", "bad");
+  if (value === null || value === undefined) {
+    el.textContent = "";
+    return;
+  }
+  el.textContent = signed(value);
+  const cls = deltaClass(value, goodWhenPositive);
+  if (cls) el.classList.add(cls);
+}
+
+function applySessionStats(data) {
+  if (!data) return;
+  if (typeof data.trust === "number") stats.trust = data.trust;
+  if (typeof data.anxiety === "number") stats.anxiety = data.anxiety;
+  if (typeof data.turns === "number") stats.turns = data.turns;
+  if (Array.isArray(data.score_history)) stats.history = data.score_history.map((p) => ({ ...p }));
+  if (data.tone_counts) stats.toneCounts = { ...ZERO_TONES, ...data.tone_counts };
+  if (typeof data.disclosed === "boolean") stats.disclosed = data.disclosed;
+  if (typeof data.hidden_unlocked === "boolean") stats.hiddenUnlocked = data.hidden_unlocked;
+  if (typeof data.locked === "boolean") stats.locked = data.locked;
+  if ("last_tone" in data) stats.lastTone = data.last_tone || null;
+  renderDashboard();
+}
+
+function resetStats() {
+  stats = freshStats();
+  renderDashboard();
+}
+
+function renderGoal() {
+  const unlock = INITIAL_SCORES.unlock;
+  let state = "In progress";
+  let cls = "";
+  let text = `Reach trust ${unlock} and ask gently for Margaret to share her worry.`;
+  let pct = Math.max(0, Math.min(100, (stats.trust / unlock) * 100));
+  if (stats.locked) {
+    state = "Paused";
+    cls = "paused";
+    text = "Session paused for support. Click Reset when you are ready to begin again.";
+  } else if (stats.disclosed) {
+    state = "Worry shared";
+    cls = "met";
+    text = "Margaret has shared her worry. Keep listening with care, or end the session for feedback.";
+    pct = 100;
+  } else if (stats.hiddenUnlocked) {
+    state = "Trust unlocked";
+    cls = "ready";
+    text = `Trust is at ${unlock} or above. Ask gently what is worrying her.`;
+    pct = 100;
+  }
+  goalState.textContent = state;
+  goalState.className = cls ? `goal-state ${cls}` : "goal-state";
+  goalText.textContent = text;
+  goalBar.style.width = `${pct}%`;
+}
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+function svgEl(name, attrs) {
+  const el = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs || {})) el.setAttribute(key, String(value));
+  return el;
+}
+
+function renderTrendChart() {
+  const W = 320;
+  const H = 124;
+  const padL = 26;
+  const padR = 10;
+  const padT = 8;
+  const padB = 22;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const points = [
+    { turn: 0, trust: INITIAL_SCORES.trust, anxiety: INITIAL_SCORES.anxiety },
+    ...stats.history.map((p) => ({ turn: p.turn, trust: p.trust, anxiety: p.anxiety })),
+  ];
+  const lastTurn = points[points.length - 1].turn;
+  const x = (turn) => (lastTurn === 0 ? padL + plotW / 2 : padL + (turn / lastTurn) * plotW);
+  const y = (value) => padT + (1 - Math.max(0, Math.min(100, value)) / 100) * plotH;
+
+  trendChart.textContent = "";
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "presentation" });
+
+  [0, 25, 50, 75, 100].forEach((value) => {
+    svg.appendChild(svgEl("line", { class: "chart-grid", x1: padL, y1: y(value), x2: W - padR, y2: y(value) }));
+    const label = svgEl("text", { class: "chart-axis", x: padL - 5, y: y(value) + 3, "text-anchor": "end" });
+    label.textContent = value;
+    svg.appendChild(label);
+  });
+
+  // Unlock threshold guide (trust at or above this opens Margaret up).
+  const unlockY = y(INITIAL_SCORES.unlock);
+  svg.appendChild(
+    svgEl("line", {
+      class: "chart-threshold",
+      x1: padL,
+      y1: unlockY,
+      x2: W - padR,
+      y2: unlockY,
+    })
+  );
+  const unlockLabel = svgEl("text", { class: "chart-threshold-label", x: padL + 4, y: unlockY - 3, "text-anchor": "start" });
+  unlockLabel.textContent = `unlock ${INITIAL_SCORES.unlock}`;
+  svg.appendChild(unlockLabel);
+
+  [
+    ["trust", "chart-line trust"],
+    ["anxiety", "chart-line anxiety"],
+  ].forEach(([key, cls]) => {
+    const d = points
+      .map((p, i) => `${i === 0 ? "M" : "L"}${x(p.turn).toFixed(1)} ${y(p[key]).toFixed(1)}`)
+      .join(" ");
+    svg.appendChild(svgEl("path", { class: cls, d }));
+  });
+
+  points.forEach((p) => {
+    ["trust", "anxiety"].forEach((key) => {
+      svg.appendChild(
+        svgEl("circle", {
+          class: `chart-dot ${key}`,
+          cx: x(p.turn).toFixed(1),
+          cy: y(p[key]).toFixed(1),
+          r: 2.8,
+        })
+      );
+    });
+  });
+
+  const startLabel = svgEl("text", {
+    class: "chart-axis",
+    x: x(0),
+    y: H - 6,
+    "text-anchor": lastTurn === 0 ? "middle" : "start",
+  });
+  startLabel.textContent = "Start";
+  svg.appendChild(startLabel);
+  if (lastTurn > 0) {
+    const endLabel = svgEl("text", { class: "chart-axis", x: W - padR, y: H - 6, "text-anchor": "end" });
+    endLabel.textContent = `Turn ${lastTurn}`;
+    svg.appendChild(endLabel);
+  }
+
+  trendChart.appendChild(svg);
+  trendChart.setAttribute(
+    "aria-label",
+    `Score trend over ${stats.turns} scored turns. Trust ${stats.trust}, anxiety ${stats.anxiety}.`
+  );
+}
+
+function renderToneBar(container, toneCounts, emptyText) {
+  container.textContent = "";
+  const total = TONE_ORDER.reduce((sum, tone) => sum + (toneCounts[tone] || 0), 0);
+  if (!total) {
+    container.className = "tone-mix empty";
+    container.textContent = emptyText;
+    return;
+  }
+  container.className = "tone-mix";
+  TONE_ORDER.forEach((tone) => {
+    const count = toneCounts[tone] || 0;
+    if (!count) return;
+    const seg = document.createElement("span");
+    seg.className = `tone-seg ${tone}`;
+    seg.style.width = `${(count / total) * 100}%`;
+    seg.title = `${TONE_LABELS[tone]}: ${count} of ${total} scored turns`;
+    container.appendChild(seg);
+  });
+}
+
+function renderPalette() {
+  turnPalette.textContent = "";
+  if (!stats.history.length) {
+    const empty = document.createElement("span");
+    empty.className = "palette-empty";
+    empty.textContent = "Scored turns appear here, coloured by tone label.";
+    turnPalette.appendChild(empty);
+    return;
+  }
+  stats.history.forEach((p) => {
+    const chip = document.createElement("span");
+    chip.className = `palette-chip ${p.tone}`;
+    chip.textContent = p.turn;
+    chip.title =
+      `Turn ${p.turn} \u00b7 ${TONE_LABELS[p.tone] || p.tone} \u00b7 ` +
+      `Trust ${signed(p.trust_delta)}, Anxiety ${signed(p.anxiety_delta)}`;
+    turnPalette.appendChild(chip);
+  });
+}
+
+function renderDashboard() {
+  turnChip.textContent = `Turn ${stats.turns}`;
+  const last = lastScoredPoint();
+  setDelta(trustDelta, last ? last.trust_delta : null, true);
+  setDelta(anxietyDelta, last ? last.anxiety_delta : null, false);
+  renderGoal();
+
+  TONE_ORDER.forEach((tone) => {
+    if (toneCountEls[tone]) toneCountEls[tone].textContent = stats.toneCounts[tone] || 0;
+  });
+  lastToneInline.textContent = stats.lastTone
+    ? `Last: ${TONE_LABELS[stats.lastTone] || stats.lastTone}`
+    : "No turns yet";
+  renderToneBar(toneMixBar, stats.toneCounts, "No scored turns yet");
+  renderPalette();
+  renderTrendChart();
 }
 
 function syncControls() {
@@ -568,7 +884,7 @@ function cleanupNeuralCapture() {
   isRecording = false;
   setMicMeter(false, false);
   micBtn.classList.remove("listening");
-  micBtn.textContent = "🎤 Click to Speak";
+  micLabel.textContent = "Click to Speak";
   syncControls();
 }
 
@@ -646,7 +962,7 @@ function stopNeuralRecording() {
   }
   setMicMeter(false, false);
   micBtn.classList.remove("listening");
-  micBtn.textContent = "🎤 Click to Speak";
+  micLabel.textContent = "Click to Speak";
   statusEl.textContent = "Transcribing...";
   syncControls();
   try {
@@ -709,9 +1025,10 @@ async function startNeuralRecording() {
     mediaRecorder.start();
     isRecording = true;
     micBtn.classList.add("listening");
-    micBtn.textContent = "⏹ Stop recording";
+    micLabel.textContent = "Stop recording";
     statusEl.textContent = "Listening... speak naturally, then pause.";
     syncControls();
+    setMicMeter(true, false);
     startLevelMeter(stream);
     recordMaxTimer = setTimeout(() => {
       if (isRecording) stopNeuralRecording();
@@ -828,6 +1145,9 @@ async function sendTurn(text) {
     if (epoch !== sessionEpoch) return; // Reset was clicked while waiting; drop this reply
 
     updateMeters(data.trust, data.anxiety, data.locked ? null : data.tone);
+    applySessionStats(data);
+    setTimer(data.elapsed_seconds, !data.locked);
+    setExamStatus(data.locked ? "paused" : "progress");
     hasTurns = Boolean(data.can_end);
 
     if (data.locked) {
@@ -884,14 +1204,51 @@ async function sendTurn(text) {
 
 // --- feedback -------------------------------------------------------------
 
+function makeStat(label, value, sub, cls) {
+  const box = document.createElement("div");
+  box.className = "stat";
+  const l = document.createElement("span");
+  l.className = "stat-label";
+  l.textContent = label;
+  const v = document.createElement("span");
+  v.className = cls ? `stat-value ${cls}` : "stat-value";
+  v.textContent = value;
+  box.append(l, v);
+  if (sub) {
+    const s = document.createElement("span");
+    s.className = "stat-sub";
+    s.textContent = sub;
+    box.appendChild(s);
+  }
+  return box;
+}
+
 function renderFeedback(data) {
   const fb = data.feedback || {};
   const summary = data.summary || {};
-  feedbackPanel.innerHTML = "";
+  const tones = { ...ZERO_TONES, ...(summary.tone_counts || {}) };
+  const trustStart = summary.trust_start ?? INITIAL_SCORES.trust;
+  const trustEnd = summary.trust_end ?? trustStart;
+  const anxietyStart = summary.anxiety_start ?? INITIAL_SCORES.anxiety;
+  const anxietyEnd = summary.anxiety_end ?? anxietyStart;
+  const trustChange = trustEnd - trustStart;
+  const anxietyChange = anxietyEnd - anxietyStart;
+  feedbackPanel.textContent = "";
 
+  const head = document.createElement("div");
+  head.className = "result-head";
+  const headText = document.createElement("div");
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = "Result";
   const title = document.createElement("h2");
   title.textContent = "Session feedback";
-  feedbackPanel.appendChild(title);
+  headText.append(eyebrow, title);
+  const chip = document.createElement("span");
+  chip.className = "chip";
+  chip.textContent = summary.paused_for_distress ? "Paused for support" : "Completed";
+  head.append(headText, chip);
+  feedbackPanel.appendChild(head);
 
   if (fb.overall) {
     const intro = document.createElement("p");
@@ -899,6 +1256,50 @@ function renderFeedback(data) {
     intro.textContent = fb.overall;
     feedbackPanel.appendChild(intro);
   }
+
+  const statsRow = document.createElement("div");
+  statsRow.className = "result-stats";
+  statsRow.append(
+    makeStat("Turns", String(summary.turns ?? 0), "Scored role-play turns", ""),
+    makeStat(
+      "Trust",
+      String(trustEnd),
+      `${trustStart} \u2192 ${trustEnd} (${signed(trustChange)})`,
+      deltaClass(trustChange, true)
+    ),
+    makeStat(
+      "Anxiety",
+      String(anxietyEnd),
+      `${anxietyStart} \u2192 ${anxietyEnd} (${signed(anxietyChange)})`,
+      deltaClass(anxietyChange, false)
+    ),
+    makeStat(
+      "Worry shared",
+      summary.disclosed ? "Yes" : "Not yet",
+      summary.paused_for_distress ? "Session paused for support" : "Opens at trust 65",
+      summary.disclosed ? "good" : ""
+    )
+  );
+  feedbackPanel.appendChild(statsRow);
+
+  const mix = document.createElement("div");
+  mix.className = "result-mix";
+  const mixTitle = document.createElement("h3");
+  mixTitle.textContent = "Tone mix";
+  const mixBar = document.createElement("div");
+  mixBar.className = "tone-mix";
+  renderToneBar(mixBar, tones, "No scored turns yet");
+  const legend = document.createElement("p");
+  legend.className = "tone-legend";
+  TONE_ORDER.forEach((tone) => {
+    const item = document.createElement("span");
+    const dot = document.createElement("i");
+    dot.className = `tone-dot ${tone}`;
+    item.append(dot, `${TONE_LABELS[tone]} ${tones[tone] || 0}`);
+    legend.appendChild(item);
+  });
+  mix.append(mixTitle, mixBar, legend);
+  feedbackPanel.appendChild(mix);
 
   [
     ["Communication", fb.communication],
@@ -923,17 +1324,6 @@ function renderFeedback(data) {
     feedbackPanel.appendChild(tip);
   }
 
-  if (summary.tone_counts) {
-    const tones = summary.tone_counts;
-    const stats = document.createElement("p");
-    stats.className = "feedback-stats";
-    stats.textContent =
-      `Turns: ${summary.turns} · Trust ${summary.trust_start} → ${summary.trust_end} · ` +
-      `Anxiety ${summary.anxiety_start} → ${summary.anxiety_end} · ` +
-      `Gentle ${tones.gentle}, neutral ${tones.neutral}, rushed ${tones.rushed}, forceful ${tones.forceful}`;
-    feedbackPanel.appendChild(stats);
-  }
-
   feedbackPanel.classList.remove("hidden");
   feedbackPanel.scrollIntoView({ behavior: "smooth", block: "start" });
 }
@@ -943,6 +1333,16 @@ feedbackBtn.addEventListener("click", async () => {
   const epoch = sessionEpoch;
   isEndingFeedback = true;
   stopSpeaking();
+  // Time on task stops when the student chooses to end the session.
+  const timerWasRunning = timerRunning;
+  if (timerWasRunning) {
+    timerBaseSeconds = currentElapsedSeconds();
+    timerRunning = false;
+    renderTimer();
+  }
+  const resumeTimer = () => {
+    if (timerWasRunning && epoch === sessionEpoch && !isEnded) startTimer();
+  };
   statusEl.textContent = "Preparing your feedback...";
   syncControls();
 
@@ -955,16 +1355,19 @@ feedbackBtn.addEventListener("click", async () => {
       const detail = body && body.detail;
       statusEl.textContent =
         typeof detail === "string" ? detail : `Server error ${res.status}. Check the terminal.`;
+      resumeTimer();
       return;
     }
     const data = await res.json();
     if (epoch !== sessionEpoch) return; // Reset was clicked while feedback was loading
     isEnded = true;
     renderFeedback(data);
+    setExamStatus("complete");
     statusEl.textContent = "Session complete. Review your feedback, then click Reset for a new session.";
   } catch (err) {
     if (epoch !== sessionEpoch) return;
     console.error(err);
+    resumeTimer();
     statusEl.textContent = "Connection error — check that the server is running.";
   } finally {
     if (epoch === sessionEpoch) {
@@ -1005,11 +1408,14 @@ resetBtn.addEventListener("click", async () => {
   feedbackPanel.innerHTML = "";
   feedbackPanel.classList.add("hidden");
   toneBadge.className = "tone-badge hidden";
-  updateMeters(40, 35, null);
+  updateMeters(INITIAL_SCORES.trust, INITIAL_SCORES.anxiety, null);
   hasTurns = false;
   isEnded = false;
   restingStatus = "Ready";
   setLocked(false);
+  resetStats();
+  setTimer(0, false);
+  setExamStatus("ready");
   statusEl.textContent = "Resetting...";
 
   try {
@@ -1036,17 +1442,25 @@ async function restoreSession() {
     }
     (data.messages || []).forEach((m) => addMessage(m.speaker, m.text));
     hasTurns = Boolean(data.can_end);
+    applySessionStats(data);
+    const elapsed = typeof data.elapsed_seconds === "number" ? data.elapsed_seconds : 0;
+    setTimer(elapsed, !data.ended && !data.locked && (elapsed > 0 || data.turns > 0));
 
     if (data.ended) {
       isEnded = true;
+      setExamStatus("complete");
       if (data.feedback) renderFeedback(data.feedback);
       statusEl.textContent =
         "Session complete. Review your feedback, then click Reset for a new session.";
     } else if (data.locked) {
+      setExamStatus("paused");
       setLocked(true);
     } else if (data.turns > 0) {
+      setExamStatus("progress");
       statusEl.textContent =
         "Conversation restored. Click Reset if you would like to start again.";
+    } else {
+      setExamStatus(elapsed > 0 ? "progress" : "ready");
     }
   } catch (err) {
     console.error(err);

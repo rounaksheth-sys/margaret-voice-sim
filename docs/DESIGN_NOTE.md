@@ -1,6 +1,6 @@
 # Design note — Talk with Margaret
 
-A care student speaks by voice with "Margaret", a fictional 82-year-old resident with mild memory loss who is reluctant to shower. Content is fictional; no real data.
+A care student speaks by voice with "Margaret", a fictional 82-year-old resident with mild memory loss who is reluctant to shower. No real data is used.
 
 ## Design choices
 
@@ -12,7 +12,7 @@ A care student speaks by voice with "Margaret", a fictional 82-year-old resident
 
 **Two safeguarding layers.** The model rates distress: `high` discards Margaret's reply and locks the session with an out-of-character message naming the trainer and, if in immediate danger, emergency services; `mild` only checks in. A keyword check runs before the model call, even if the API is down (overwhelm, panic, feeling unsafe, self-harm: "kill myself", "want to die", "hurt myself", "end my life"); a matching voice transcript skips review and sends immediately. It cannot catch every wording: a backup, not a clinical screen.
 
-**Feedback.** "End & get feedback" gives short notes on communication, consent, dignity and one tip; 33 offline tests pass.
+**Feedback and dashboard.** An exam-style screen adds time on task and a live dashboard (deltas, trend, tone mix, trust-65 goal), restored on refresh; "End & get feedback" adds notes on communication, consent, dignity and one tip. 37 offline tests pass.
 
 ## Limitations
 
@@ -24,4 +24,4 @@ A care student speaks by voice with "Margaret", a fictional 82-year-old resident
 
 Google's Standard-tier `gemini-3.5-flash-lite` rates (checked 26 Dec 2026: $0.30 in / $2.50 out per 1M tokens, out including thinking tokens): a live 3-turn session with feedback used 3,044 in + 391 out = **$0.0019**; ten turns ≈ **$0.006**. Counts include thinking tokens where reported (none in these calls). Transcription adds ~$0.0001 per clip, not in the in-app total. edge-tts is free.
 
-**Next steps:** content-aware trust (credit permission, choices, open questions, not just tone); persistence (summarise old turns, SQLite/Redis, transcripts and scores); production voice (streaming STT with barge-in, contracted TTS with an SLA); evaluation and access (usability tests, more scenarios and accessibility).
+**Next steps:** content-aware trust (credit permission, choices, open questions, not just tone); persistence (summarise old turns, SQLite/Redis); production voice (streaming STT with barge-in, contracted TTS with an SLA); evaluation and access (usability tests, more scenarios and accessibility).

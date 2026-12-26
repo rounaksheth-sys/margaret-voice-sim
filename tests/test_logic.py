@@ -2,6 +2,7 @@
 
 import re
 import sys
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -445,6 +446,135 @@ class SessionLogicTests(unittest.TestCase):
         self.assertIsNone(cleared["feedback"])
         self.assertEqual(cleared["messages"], [])
         self.assertEqual((cleared["trust"], cleared["anxiety"]), (40, 35))
+
+    # --- score dashboard data ---------------------------------------------
+
+    def test_score_history_tracks_scored_turns_and_resets(self):
+        fake = FakeModel(
+            result("gentle", reply="Hello Sam."),
+            result("rushed", reply="Please slow down."),
+            result("neutral", distress="mild", reply="unused"),
+        )
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            first = student.turn("Hello, I'm Sam.")
+            second = student.turn("Hurry up, we need to go.")
+            checkin = student.turn("I'm a little nervous.")
+
+        self.assertEqual(
+            first["score_history"],
+            [
+                {
+                    "turn": 1,
+                    "tone": "gentle",
+                    "trust": 55,
+                    "anxiety": 20,
+                    "trust_delta": 15,
+                    "anxiety_delta": -15,
+                }
+            ],
+        )
+        self.assertEqual(first["turns"], 1)
+        self.assertEqual(first["tone_counts"]["gentle"], 1)
+        self.assertEqual(
+            second["score_history"][-1],
+            {
+                "turn": 2,
+                "tone": "rushed",
+                "trust": 45,
+                "anxiety": 32,
+                "trust_delta": -10,
+                "anxiety_delta": 12,
+            },
+        )
+        # A mild-distress check-in is not a scored turn: the trend and counts stay put.
+        self.assertTrue(checkin["checkin"])
+        self.assertEqual(len(checkin["score_history"]), 2)
+        self.assertEqual(checkin["turns"], 2)
+
+        refreshed = Browser()
+        refreshed.cookie = student.cookie
+        view = refreshed.session()
+        self.assertEqual(view["score_history"], second["score_history"])
+        self.assertEqual(view["tone_counts"], {"gentle": 1, "neutral": 0, "rushed": 1, "forceful": 0})
+        self.assertEqual(view["turns"], 2)
+
+        cleared = refreshed.reset()
+        self.assertEqual(cleared["score_history"], [])
+        self.assertEqual(cleared["elapsed_seconds"], 0)
+        after = refreshed.session()
+        self.assertEqual(after["score_history"], [])
+        self.assertEqual(after["turns"], 0)
+        self.assertEqual(after["tone_counts"], {"gentle": 0, "neutral": 0, "rushed": 0, "forceful": 0})
+
+    def test_score_history_records_clamped_changes(self):
+        fake = FakeModel(*[result("forceful") for _ in range(3)])
+        student = Browser()
+        with patch.object(main, "run_turn", fake):
+            for text in ("Get in the shower now.", "I said now!", "Stop arguing."):
+                data = student.turn(text)
+        history = data["score_history"]
+        self.assertEqual([(p["trust"], p["anxiety"]) for p in history], [(18, 60), (0, 85), (0, 100)])
+        self.assertEqual(
+            [(p["trust_delta"], p["anxiety_delta"]) for p in history],
+            [(-22, 25), (-18, 25), (0, 15)],
+        )
+        self.assertEqual({p["tone"] for p in history}, {"forceful"})
+
+    def test_score_history_is_capped_to_newest_points(self):
+        fake = FakeModel(*[result("neutral") for _ in range(3)])
+        student = Browser()
+        with patch.object(main, "run_turn", fake), patch.object(main, "SCORE_HISTORY_LIMIT", 2):
+            for i in range(3):
+                data = student.turn(f"Message {i}")
+        self.assertEqual([p["turn"] for p in data["score_history"]], [2, 3])
+        self.assertEqual(student.session()["tone_counts"]["neutral"], 3)
+
+    def test_time_on_task_runs_until_pause_or_feedback_then_resets(self):
+        student = Browser()
+        self.assertEqual(student.session()["elapsed_seconds"], 0)  # clock has not started yet
+
+        with patch.object(main, "run_turn", FakeModel(result("gentle"))):
+            student.turn("Hello, I'm Sam.")
+        state = main.sessions[student.cookie.split("=", 1)[1]]
+        self.assertIsNotNone(state["started_at"])
+        # Simulate 42 seconds passing since the first turn.
+        state["started_at"] = time.time() - 42
+        self.assertGreaterEqual(student.session()["elapsed_seconds"], 42)
+
+        paused = student.turn("I feel unsafe.")  # keyword lock, no model call
+        self.assertTrue(paused["locked"])
+        self.assertIsNotNone(state["stopped_at"])
+        # Once paused, the clock stays frozen even as wall-clock time moves on.
+        with patch.object(main.time, "time", return_value=time.time() + 600):
+            self.assertEqual(student.session()["elapsed_seconds"], paused["elapsed_seconds"])
+
+        student.reset()
+        self.assertEqual(student.session()["elapsed_seconds"], 0)
+        self.assertIsNone(state["started_at"])
+
+        # Ending the session with feedback also stops the clock.
+        sample = llm.SessionFeedback(
+            communication="Good pacing.",
+            consent="You asked permission.",
+            dignity="Respectful language.",
+            overall="Well done.",
+            practice_tip="Offer a choice.",
+        )
+        with patch.object(main, "run_turn", FakeModel(result("gentle"))):
+            student.turn("Hello again, I'm Sam.")
+        state["started_at"] = time.time() - 30
+        with patch.object(
+            main,
+            "generate_feedback",
+            return_value=(sample, {"model": "fake", "latency_ms": 1, "input_tokens": 10, "output_tokens": 5}),
+        ):
+            student.feedback()
+        self.assertIsNotNone(state["stopped_at"])
+        frozen = student.session()["elapsed_seconds"]
+        self.assertGreaterEqual(frozen, 30)
+        with patch.object(main.time, "time", return_value=time.time() + 600):
+            self.assertEqual(student.session()["elapsed_seconds"], frozen)
 
     def test_fallback_feedback_covers_all_sections(self):
         summaries = [

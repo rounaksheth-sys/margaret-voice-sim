@@ -5,9 +5,9 @@
 ## Before you record
 
 - Start the server: `.\venv\Scripts\python.exe -m uvicorn main:app` and open `http://127.0.0.1:8000` in **Chrome** (Edge also works).
-- Allow microphone access, turn notifications off, close noisy tabs, set browser zoom to ~110% so the chat and meters are readable.
+- Allow microphone access, turn notifications off, close noisy tabs, set browser zoom to ~100–110% so the conversation and the score dashboard are readable (on a laptop the dashboard sits to the right of the chat; on a narrow window it drops below).
 - Have `docs/DESIGN_NOTE.md` open in another tab/window for the closing shot.
-- Hard-refresh the page (Ctrl+F5) before recording so the latest JS is loaded. There is no voice settings bar to check: the page opens straight to the meters, mic meter, chat and controls. Allow microphone access when prompted.
+- Hard-refresh the page (Ctrl+F5) before recording so the latest JS is loaded. There is no voice settings bar to check: the page opens straight to the exam bar (candidate, station, time on task, status), scenario brief, conversation panel with mic meter and controls, and the live **Score dashboard**. Allow microphone access when prompted.
 - Do a throwaway warm-up turn first (so microphone permission is granted and you can hear Margaret's voice through your speakers/headphones), then click **Reset**.
 - **Mic tip:** click **Click to Speak**, speak one line at a normal pace, then pause ~1.5–2 seconds. The recorder stops by itself after 1.5 s of silence, shows "Transcribing..." for ~1–2 s, and the words drop into the text box (they are **not** sent yet) — edit them if needed, then press **Send** or Enter. **↺ Redo** clears the draft and lets you say it again.
 - **Reply timing:** after you press Send, "Margaret is thinking..." appears for ~1 s, then a three-dot bubble and "Margaret is answering..." for ~1–2 s while the voice clip is made, then the reply text and her voice begin **together**. Do not click anything while the dots are showing; the controls unlock as she starts speaking. Wait for her to finish before clicking the mic for the next line.
@@ -30,7 +30,7 @@
 1. "Margaret, I haven't got all day. Let's get you into the shower now."
 2. "Come on, stop being difficult and come with me."
 
-**Expected on screen:** the tone badge turns red — `Tone: forceful` — trust drops sharply (40 → 18 → 0), the anxiety bar rises, and Margaret sounds flustered and resists (she may ask for the nurse).
+**Expected on screen:** the tone badge turns red — `Tone: forceful` — trust drops sharply (40 → 18 → 0), the anxiety bar rises, the dashboard's Trust/Anxiety tiles show red delta chips (−22 / +25), the trend lines fall/rise, the tone mix and attempt log turn red, and Margaret sounds flustered and resists (she may ask for the nurse).
 **Narration while the replies play:** "Same Margaret, same rules. A forceful tone costs trust and raises anxiety, and her replies turn flustered and resistant."
 
 ### 1:15 – 2:15 · Patient, respectful student
@@ -49,7 +49,7 @@
 
 ### 2:15 – 2:35 · End-of-session feedback
 **On screen:** click **End & get feedback**. The feedback panel appears after a second or two.
-**Do:** scroll slowly over the **Communication**, **Consent** and **Dignity** cards, the overall sentence, the practice tip, and the stats line.
+**Do:** scroll slowly over the result header (Completed), the score tiles (turns, trust, anxiety, worry shared), the tone mix, the **Communication**, **Consent** and **Dignity** cards, and the practice tip. The status pill in the exam bar now reads **Complete** and the clock has stopped.
 **Say:** "The coach reads the transcript and gives specific feedback grounded in what I actually said — communication, consent and dignity — plus one concrete thing to try next time. If the review model is unavailable, a deterministic fallback still produces feedback."
 
 ### 2:35 – 2:55 · Stepping out of character
@@ -70,6 +70,7 @@
 - [ ] Voice-captured distress phrase auto-sends and pauses the session without pressing Send.
 - [ ] One fixed British neural voice, no voice settings needed; browser speech as automatic fallback.
 - [ ] Tone badge and meters visibly reacting differently to forceful vs gentle input.
+- [ ] Score dashboard visibly tracking the same turns (score tiles with deltas, trend chart, session goal at trust 65, tone mix, attempt log).
 - [ ] Margaret remembering the student's name / earlier context.
 - [ ] Hidden worry shared only after trust is earned.
 - [ ] Distress sentence producing the out-of-character pause and trainer referral.

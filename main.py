@@ -56,6 +56,7 @@ UNLOCK_THRESHOLD = 65
 MAX_HISTORY_MESSAGES = 32
 MAX_TRANSCRIPT_TURNS = 80
 MAX_INPUT_CHARS = 1000
+SCORE_HISTORY_LIMIT = 200  # points kept for the score dashboard trend chart
 
 # One conversation per browser session, kept in memory for the lifetime of the server process.
 COOKIE_NAME = "margaret_sid"
@@ -80,6 +81,9 @@ def new_state() -> dict:
         "total_output_tokens": 0,
         "turns": 0,
         "tone_counts": {"gentle": 0, "neutral": 0, "rushed": 0, "forceful": 0},
+        "score_history": [],
+        "started_at": None,
+        "stopped_at": None,
         "last_tone": None,
         "last_feedback": None,
         "last_active": time.time(),
@@ -130,8 +134,16 @@ def _get_session(request: Request, response: Response) -> dict:
     return state
 
 
+def elapsed_seconds(state: dict) -> int:
+    """Time on task: runs from the first turn until the session pauses or ends."""
+    if state["started_at"] is None:
+        return 0
+    end = state["stopped_at"] if state["stopped_at"] is not None else time.time()
+    return max(0, int(end - state["started_at"]))
+
+
 def snapshot(state: dict) -> dict:
-    """Fields shared by every turn response."""
+    """Fields shared by every turn response and by the session restore endpoint."""
     return {
         "trust": state["trust"],
         "anxiety": state["anxiety"],
@@ -140,6 +152,10 @@ def snapshot(state: dict) -> dict:
         "locked": state["locked"],
         "can_end": state["turns"] > 0,
         "last_tone": state["last_tone"],
+        "turns": state["turns"],
+        "tone_counts": dict(state["tone_counts"]),
+        "score_history": [dict(point) for point in state["score_history"]],
+        "elapsed_seconds": elapsed_seconds(state),
     }
 
 
@@ -151,6 +167,8 @@ def check_distress_backup(text: str) -> bool:
 
 def _pause_for_distress(state: dict, text: str, tone: str) -> dict:
     state["locked"] = True
+    if state["stopped_at"] is None:
+        state["stopped_at"] = time.time()
     state["transcript"].append({"speaker": "student", "text": text})
     state["transcript"].append({"speaker": "system", "text": DISTRESS_MESSAGE})
     return {"reply": DISTRESS_MESSAGE, "tone": tone, "distress": True, **snapshot(state)}
@@ -163,6 +181,8 @@ def _handle_turn(state: dict, text: str) -> dict:
         raise HTTPException(
             status_code=409, detail="This session has ended. Click Reset to start a new one."
         )
+    if state["started_at"] is None:
+        state["started_at"] = time.time()
 
     # Backup keyword check before calling the model
     if check_distress_backup(text):
@@ -207,10 +227,23 @@ def _handle_turn(state: dict, text: str) -> dict:
     state["tone_counts"][result.tone] += 1
     state["last_tone"] = result.tone
 
-    # Apply fixed score updates in Python
+    # Apply fixed score updates in Python, recording the clamped change per scored turn
+    # so the dashboard can show deltas and a trend that survive a page refresh.
     delta = TONE_DELTAS[result.tone]
-    state["trust"] = clamp(state["trust"] + delta["trust"])
-    state["anxiety"] = clamp(state["anxiety"] + delta["anxiety"])
+    before_trust, before_anxiety = state["trust"], state["anxiety"]
+    state["trust"] = clamp(before_trust + delta["trust"])
+    state["anxiety"] = clamp(before_anxiety + delta["anxiety"])
+    state["score_history"].append(
+        {
+            "turn": state["turns"],
+            "tone": result.tone,
+            "trust": state["trust"],
+            "anxiety": state["anxiety"],
+            "trust_delta": state["trust"] - before_trust,
+            "anxiety_delta": state["anxiety"] - before_anxiety,
+        }
+    )
+    state["score_history"] = state["score_history"][-SCORE_HISTORY_LIMIT:]
 
     # Once Margaret has actually shared her worry, she does not "un-share" it if trust later drops.
     if result.shared_worry and was_open:
@@ -248,6 +281,8 @@ def feedback(request: Request, response: Response):
                 detail="Talk with Margaret for at least one exchange before requesting feedback.",
             )
         state["ended"] = True
+        if state["stopped_at"] is None:
+            state["stopped_at"] = time.time()
         summary = {
             "turns": state["turns"],
             "tone_counts": dict(state["tone_counts"]),
@@ -287,7 +322,6 @@ def session_state(request: Request, response: Response):
         return {
             **snapshot(state),
             "ended": state["ended"],
-            "turns": state["turns"],
             "messages": [dict(m) for m in state["transcript"]],
             "feedback": state["last_feedback"],
         }
@@ -367,6 +401,9 @@ def reset(request: Request, response: Response):
         state["total_output_tokens"] = 0
         state["turns"] = 0
         state["tone_counts"] = {"gentle": 0, "neutral": 0, "rushed": 0, "forceful": 0}
+        state["score_history"] = []
+        state["started_at"] = None
+        state["stopped_at"] = None
         state["last_tone"] = None
         state["last_feedback"] = None
     return {
@@ -377,6 +414,9 @@ def reset(request: Request, response: Response):
         "turns": 0,
         "can_end": False,
         "last_tone": None,
+        "tone_counts": {tone: 0 for tone in TONE_DELTAS},
+        "score_history": [],
+        "elapsed_seconds": 0,
     }
 
 
